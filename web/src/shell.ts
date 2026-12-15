@@ -13,6 +13,7 @@ import { createImportDialog } from "./ui/importDialog";
 import { createCatchUpDialog } from "./ui/catchUpDialog";
 import { createFeedbackDialog } from "./ui/feedbackDialog";
 import { initFocus } from "./ui/focusTimer";
+import { initMaterials } from "./ui/materials";
 import { initMoveSession } from "./ui/moveSession";
 import { initReminderActions } from "./ui/reminderActions";
 import { createTimeOffDialog } from "./ui/timeOffDialog";
@@ -169,6 +170,7 @@ export function mountShell(root: HTMLElement, app: App): void {
   initToasts(document.body);
   initFocus(app);
   initMoveSession(app);
+  initMaterials(app);
   initReminderActions(app);
 
   function renderSource() {

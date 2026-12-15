@@ -13,6 +13,15 @@ export interface PlanModule {
   summary: string;
   hours: number;
   done: boolean;
+  /** What to study from: the lecture, the reading, the exercises */
+  links?: ModuleLink[];
+  /** The learner's own notes, plain text */
+  notes?: string;
+}
+
+export interface ModuleLink {
+  url: string; // http(s) only, see normalizeUrl
+  title?: string;
 }
 
 /** A check-in: the learner did the session, or chose to skip it. No status = not checked in yet. */
@@ -57,7 +66,7 @@ export interface ScheduleOptions {
   daysOff?: DaysOff[];
 }
 
-export const PLAN_LIMITS = { modules: 25, sessions: 400, hours: 60, daysOff: 20, daysOffLength: 366 } as const;
+export const PLAN_LIMITS = { modules: 25, sessions: 400, hours: 60, daysOff: 20, daysOffLength: 366, links: 5, url: 500, linkTitle: 80, notes: 2000 } as const;
 export const SESSION_LENGTHS = [30, 45, 60, 90, 120] as const;
 export const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
@@ -392,6 +401,81 @@ export function slackDays(plan: Pick<StudyPlan, "sessions">, targetDate: string)
   return end ? daysUntil(targetDate, end) : null;
 }
 
+// --------------------------------------------------------- links and notes
+
+/** A web address as typed ("example.com/lesson" is fine), or null. Only http(s): nothing that could run code. */
+export function normalizeUrl(input: string): string | null {
+  const text = input.trim();
+  if (!text || /\s/.test(text)) return null;
+  // Another scheme (mailto:, javascript:, file:), but not a port ("localhost:8000")
+  if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(text) && !/^https?:\/\//i.test(text)) return null;
+  try {
+    const url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    if (!url.hostname.includes(".") && url.hostname !== "localhost") return null;
+    return url.href.length <= PLAN_LIMITS.url ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The link's name, or its site when it has none. */
+export const linkLabel = (link: ModuleLink) => link.title || new URL(link.url).hostname.replace(/^www\./, "");
+
+export const hasMaterials = (m: Pick<PlanModule, "links" | "notes">) => Boolean(m.links?.length || m.notes);
+
+/** Sets one module's links and notes; empty ones aren't stored. */
+export function setMaterials(plan: StudyPlan, index: number, links: ModuleLink[], notes: string): StudyPlan {
+  const text = notes.trim();
+  return {
+    ...plan,
+    modules: plan.modules.map((m, i) => {
+      if (i !== index) return m;
+      const { links: _links, notes: _notes, ...rest } = m;
+      return { ...rest, ...(links.length ? { links } : {}), ...(text ? { notes: text } : {}) };
+    }),
+  };
+}
+
+/**
+ * The database holds plans up to 64 KB. Counts each session at its largest
+ * (checked in, timed and moved) and leaves room for a catch-up to add more,
+ * so long notes can never stop a check-in from saving.
+ */
+export function materialsFit(plan: StudyPlan): boolean {
+  const sessions = Math.min(PLAN_LIMITS.sessions, Math.ceil(plan.sessions.length * 1.25));
+  const modules = new TextEncoder().encode(JSON.stringify(plan.modules)).length;
+  return modules + plan.modules.length * 40 + sessions * 120 + 3000 <= 65_536;
+}
+
+/** Rebuilding a plan: modules that keep their title keep their links and notes. */
+export function keepMaterials<T extends PlanModule>(modules: T[], before: PlanModule[]): T[] {
+  const left = before.filter(hasMaterials);
+  return modules.map((m) => {
+    if (hasMaterials(m)) return m;
+    const i = left.findIndex((b) => b.title.trim().toLowerCase() === m.title.trim().toLowerCase());
+    if (i < 0) return m;
+    const [{ links, notes }] = left.splice(i, 1);
+    return { ...m, ...(links ? { links } : {}), ...(notes ? { notes } : {}) };
+  });
+}
+
+/** Modules whose links and notes a rebuilt plan would drop. */
+export const lostMaterials = (modules: PlanModule[], before: PlanModule[]) =>
+  before.filter((b) => hasMaterials(b) && !modules.some((m) => m.links === b.links && m.notes === b.notes));
+
+function sanitizeLinks(value: unknown): ModuleLink[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter(isObject)
+    .slice(0, PLAN_LIMITS.links)
+    .flatMap((l) => {
+      const url = typeof l.url === "string" ? normalizeUrl(l.url) : null;
+      const title = typeof l.title === "string" ? l.title.trim().slice(0, PLAN_LIMITS.linkTitle) : "";
+      return url ? [title ? { url, title } : { url }] : [];
+    });
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -411,12 +495,18 @@ export function sanitizePlan(value: unknown): StudyPlan | null {
   const modules: PlanModule[] = value.modules
     .filter(isObject)
     .slice(0, PLAN_LIMITS.modules)
-    .map((m) => ({
-      title: String(m.title ?? "").slice(0, 80),
-      summary: String(m.summary ?? "").slice(0, 200),
-      hours: Math.min(PLAN_LIMITS.hours, Math.max(0.25, Number(m.hours) || 1)),
-      done: m.done === true,
-    }))
+    .map((m) => {
+      const links = sanitizeLinks(m.links);
+      const notes = typeof m.notes === "string" ? m.notes.trim().slice(0, PLAN_LIMITS.notes) : "";
+      return {
+        title: String(m.title ?? "").slice(0, 80),
+        summary: String(m.summary ?? "").slice(0, 200),
+        hours: Math.min(PLAN_LIMITS.hours, Math.max(0.25, Number(m.hours) || 1)),
+        done: m.done === true,
+        ...(links.length ? { links } : {}),
+        ...(notes ? { notes } : {}),
+      };
+    })
     .filter((m) => m.title.trim());
   if (!modules.length) return null;
 

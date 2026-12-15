@@ -10,6 +10,7 @@ import { cx, h, setChildren } from "../ui/dom";
 import { icon } from "../ui/icons";
 import { createReminderSettings } from "../ui/reminderSettings";
 import { checkInControls } from "../ui/checkIn";
+import { materialChips } from "../ui/materials";
 import { canTakeTimeOff } from "../ui/timeOffDialog";
 import { toast } from "../ui/toast";
 
@@ -235,6 +236,8 @@ export function createCalendar(ctx: Ctx): View {
         ),
       ),
       checkInControls(ctx.app, e.course, plan, e.session),
+      // The Upcoming list stays short; the day's own list has everything for studying
+      !showDate && materialChips(e.course, e.session.module),
     );
   }
 

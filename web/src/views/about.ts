@@ -29,6 +29,7 @@ export function createAbout(ctx: Ctx): View {
         item("Import a syllabus (paste it or upload a PDF) and get a study plan with sessions on the days and times you choose."),
         item("Move a session when something comes up, study at different times on different days, and add time off for vacations."),
         item("Get a notification before each study session, with buttons to start or move it to tomorrow, or an email if your browser doesn't allow notifications."),
+        item("Keep links and notes on each module, so the lecture, the reading and where you stopped are there when you start a session."),
         item("Check in each study session, or run a focus timer that checks you in when you finish. Catch up in one click when you fall behind."),
         item("Invite a study partner with a private link: they follow your progress and cheer you on, with no account needed."),
         item("See your sessions on a calendar, and sync them to Google Calendar, Outlook or Apple Calendar."),

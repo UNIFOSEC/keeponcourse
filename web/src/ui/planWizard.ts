@@ -7,6 +7,8 @@ import {
   defaultStartDate,
   suggestTimes,
   finishDate,
+  keepMaterials,
+  lostMaterials,
   PLAN_LIMITS,
   schedule,
   SESSION_LENGTHS,
@@ -34,13 +36,6 @@ import { focusCalendarOn } from "../views/calendar";
 const MAX_PDF_BYTES = 4 * 1024 * 1024;
 const MAX_TEXT = 40_000;
 
-interface DraftModule {
-  title: string;
-  summary: string;
-  hours: number;
-  done: boolean;
-}
-
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -59,7 +54,7 @@ export function createPlanWizard(app: App, coach: CoachSession) {
   let course: Course | null = null; // set when planning an existing course
   let pdf: File | null = null;
   let busy = false;
-  let modules: DraftModule[] = [];
+  let modules: PlanModule[] = [];
   const opts = { startDate: defaultStartDate(), days: [1, 3, 5], sessionMinutes: 60, startTime: "19:00", dayTimes: undefined as DayTimes | undefined, daysOff: [] as DaysOff[], targetDate: addDays(todayISO(), 56) };
 
   const title = h("h2", { attrs: { id: "plan-title" } });
@@ -189,12 +184,13 @@ export function createPlanWizard(app: App, coach: CoachSession) {
           attrs: { type: "button" },
           on: {
             click: () => {
-              modules = [{ title: "", summary: "", hours: 2, done: false }];
+              // Rebuilding starts from the modules it has, so progress, links and notes stay
+              modules = course?.plan?.modules.map((m) => ({ ...m })) ?? [{ title: "", summary: "", hours: 2, done: false }];
               useOutline(null, nameHint.value.trim());
             },
           },
         },
-        "Add modules myself",
+        course?.plan ? "Edit the current modules" : "Add modules myself",
       ),
       h("span", { class: "spacer" }),
       coach.configured && h("span", { class: "muted plan-cost" }, "Uses 1 Coach message"),
@@ -255,9 +251,9 @@ export function createPlanWizard(app: App, coach: CoachSession) {
       opts.sessionMinutes = course.plan.session_minutes;
       opts.startTime = course.plan.start_time;
       opts.dayTimes = course.plan.day_times;
-      // ...and progress, for modules with the same title
+      // ...and progress, links and notes, for modules with the same title
       const done = new Set(course.plan.modules.filter((m) => m.done).map((m) => m.title.toLowerCase()));
-      modules = modules.map((m) => ({ ...m, done: done.has(m.title.toLowerCase()) }));
+      modules = keepMaterials(modules.map((m) => ({ ...m, done: done.has(m.title.toLowerCase()) })), course.plan.modules);
     }
     if (!course) {
       // New course: default to a target the default schedule actually meets
@@ -286,6 +282,7 @@ export function createPlanWizard(app: App, coach: CoachSession) {
     descInput.value = draftDescription;
 
     // Modules
+    const lost = h("p", { class: "plan-lost", attrs: { role: "status" } });
     const list = h("ol", { class: "plan-modules" });
     const renderModules = () => {
       list.replaceChildren(
@@ -399,6 +396,9 @@ export function createPlanWizard(app: App, coach: CoachSession) {
 
     function update() {
       const usable = modules.filter((m) => m.title.trim());
+      const dropped = lostMaterials(usable, course?.plan?.modules ?? []).map((m) => `“${m.title}”`);
+      lost.hidden = dropped.length === 0;
+      setChildren(lost, icon("alert", 16), h("span", {}, `Saving removes your links and notes for ${dropped.join(", ")}, because ${dropped.length === 1 ? "that module isn't" : "those modules aren't"} in this plan.`));
       const sessions = schedule(usable, { startDate: opts.startDate, days: opts.days, sessionMinutes: opts.sessionMinutes, daysOff: opts.daysOff });
       const end = finishDate({ sessions });
       if (!usable.length || !opts.days.length || !end) {
@@ -480,6 +480,7 @@ export function createPlanWizard(app: App, coach: CoachSession) {
       ],
       h("div", { class: "plan-section-head" }, h("h3", {}, "Modules"), addModule),
       list,
+      lost,
       h("h3", { class: "plan-section-title" }, "When will you study?"),
       h(
         "div",
@@ -514,7 +515,7 @@ export function createPlanWizard(app: App, coach: CoachSession) {
       if (!usable.length) return renderReview("Add at least one module.");
       if (!opts.days.length) return renderReview("Pick at least one study day.");
 
-      const planModules: PlanModule[] = usable.map(({ title, summary, hours, done }) => ({ title, summary, hours, done }));
+      const planModules: PlanModule[] = usable.map(({ title, summary, hours, done, links, notes }) => ({ title, summary, hours, done, ...(links ? { links } : {}), ...(notes ? { notes } : {}) }));
       const plan: StudyPlan = {
         version: 1,
         days: opts.days,

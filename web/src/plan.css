@@ -1177,3 +1177,96 @@ button.study-main:hover strong {
   justify-self: start;
   margin-top: 2px;
 }
+
+/* ------------------------------------------------------- links and notes */
+
+.materials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.material-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.material-chip:hover {
+  text-decoration: underline;
+}
+.material-chip > .icon {
+  flex: none;
+}
+.material-chip > span:not(.sr-only) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-checklist li:has(.materials) {
+  flex-wrap: wrap;
+}
+.plan-checklist .materials {
+  padding-left: 27px;
+}
+.plan-materials-btn {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: -3px -6px -3px 0;
+}
+.cal-entry-row > .materials {
+  padding: 0 4px 4px 14px;
+}
+
+.plan-lost {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+.plan-lost .icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.materials-for {
+  margin: 0 0 14px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.materials-links {
+  list-style: none;
+  margin: 0 0 18px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.materials-links li {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 560px) {
+  .materials-links li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .materials-links .input:nth-child(2) {
+    grid-row: 2;
+  }
+}

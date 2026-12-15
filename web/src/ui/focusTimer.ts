@@ -1,10 +1,11 @@
 import type { App } from "../app";
 import { elapsedMs, findSession, formatClock, loadFocus, pause, remainingMs, resume, saveFocus, studiedMinutes, type FocusState } from "../focus";
-import type { PlanSession } from "../plan";
+import { hasMaterials, type PlanSession } from "../plan";
 import type { Course } from "../types";
 import { checkIn } from "./checkIn";
-import { h } from "./dom";
+import { h, setChildren } from "./dom";
 import { icon } from "./icons";
+import { linkChips, openMaterials } from "./materials";
 import { toast } from "./toast";
 
 /**
@@ -58,6 +59,10 @@ function createFocus(app: App) {
   arc.setAttribute("stroke-dasharray", String(RING));
   ring.append(track, arc);
 
+  // The module's links and notes, to study from while the timer runs
+  const materials = h("div", { class: "focus-materials" });
+  let shownMaterials = "";
+
   const pauseBtn = h("button", { class: "btn btn-secondary focus-btn", attrs: { type: "button" }, on: { click: togglePause } });
   const finishBtn = h("button", { class: "btn btn-primary focus-btn", attrs: { type: "button" }, on: { click: () => void finish() } }, icon("check", 18), h("span", {}, "Finish and check in"));
   const discardBtn = h("button", { class: "btn btn-ghost btn-sm", attrs: { type: "button" }, on: { click: discard } }, "Discard timer");
@@ -80,6 +85,7 @@ function createFocus(app: App) {
       caption,
       announce,
       h("div", { class: "focus-actions" }, pauseBtn, finishBtn),
+      materials,
       discardBtn,
     ),
   );
@@ -97,9 +103,42 @@ function createFocus(app: App) {
     return (state && c?.plan?.modules[state.module]?.title) || "Study session";
   };
 
+  /** Redrawn only when something changed: the timer renders every second, which would drop focus and selected text. */
+  function renderMaterials(c: Course | null) {
+    const index = state!.module;
+    const module = c?.plan?.modules[index];
+    const key = JSON.stringify([c?.id, index, module?.title, module?.links, module?.notes]);
+    if (key === shownMaterials) return;
+    shownMaterials = key;
+    materials.hidden = !module;
+    if (!c || !module) return;
+    const has = hasMaterials(module);
+    setChildren(
+      materials,
+      module.links && h("div", { class: "materials" }, linkChips(module)),
+      module.notes && h("p", { class: "focus-notes", attrs: { tabindex: 0, role: "region", "aria-label": "Your notes" } }, module.notes),
+      h(
+        "button",
+        {
+          class: "btn btn-ghost btn-sm",
+          attrs: { type: "button" },
+          on: {
+            click: () => {
+              const now = course();
+              if (now && state) openMaterials(now, state.module);
+            },
+          },
+        },
+        icon(has ? "pencil" : "link", 15),
+        h("span", {}, has ? "Edit links and notes" : "Add links and notes"),
+      ),
+    );
+  }
+
   function render() {
     if (!state) return;
     const c = course();
+    renderMaterials(c);
     const left = remainingMs(state);
     const time = formatClock(left);
     const paused = state.pausedAt !== null;

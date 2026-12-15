@@ -23,10 +23,10 @@ const ROWS: SeedRow[] = [
  * missed.
  */
 function spanishPlan(today: string): StudyPlan {
-  const modules = [
+  const modules: StudyPlan["modules"] = [
     { title: "Greetings and introductions", summary: "Say hello, introduce yourself and ask simple questions.", hours: 2, done: false },
     { title: "Present tense", summary: "Regular and common irregular verbs in everyday sentences.", hours: 3, done: false },
-    { title: "Past tense", summary: "Talk about what you did: preterite and imperfect.", hours: 3, done: false },
+    { title: "Past tense", summary: "Talk about what you did: preterite and imperfect.", hours: 3, done: false, links: [{ url: "https://en.wikipedia.org/wiki/Spanish_conjugation", title: "Verb tables" }], notes: "Preterite: finished actions (ayer comí).\nImperfect: habits and background (comía).\nStill mixing up fui and era." },
     { title: "Travel conversations", summary: "Directions, restaurants, hotels and small talk.", hours: 2, done: false },
     { title: "Review and speaking test", summary: "Put it together in a recorded five-minute conversation.", hours: 2, done: false },
   ];

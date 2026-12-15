@@ -1,11 +1,12 @@
 import { errorMessage, type App } from "../app";
 import { formatDate, formatTime } from "../dates";
 import { downloadIcs } from "../ics";
-import { missedSessions, nextSession, progress, sessionProgress, sessionTime, type StudyPlan } from "../plan";
+import { hasMaterials, missedSessions, nextSession, progress, sessionProgress, sessionTime, type StudyPlan } from "../plan";
 import type { Course } from "../types";
 import { checkInControls } from "./checkIn";
 import { cx, h, setChildren } from "./dom";
 import { icon } from "./icons";
+import { materialChips, openMaterials } from "./materials";
 import { toast } from "./toast";
 
 /**
@@ -131,6 +132,16 @@ export function createPlanSection(app: App, { planCourse, catchUp }: { planCours
             { class: cx(module.done && "is-done") },
             box,
             h("label", { attrs: { for: `plan-mod-${index}` } }, h("span", {}, module.title), h("span", { class: "muted" }, `${module.hours} h`)),
+            h(
+              "button",
+              {
+                class: "icon-btn plan-materials-btn",
+                attrs: { type: "button", id: `plan-materials-${index}`, title: "Links and notes", "aria-label": `${hasMaterials(module) ? "Edit" : "Add"} links and notes for "${module.title}"` },
+                on: { click: () => openMaterials(course, index) },
+              },
+              icon(hasMaterials(module) ? "pencil" : "link", 15),
+            ),
+            materialChips(course, index),
           );
         }),
       ),
@@ -204,7 +215,10 @@ export function createPlanSection(app: App, { planCourse, catchUp }: { planCours
     removeArmed = undefined;
     try {
       await app.update(course.id, { plan: null });
-      toast("Study plan removed", { tone: "success" });
+      toast("Study plan removed", {
+        tone: "success",
+        action: { label: "Undo", run: () => void app.update(course.id, { plan: course.plan }).catch((e) => toast(errorMessage(e), { tone: "error" })) },
+      });
     } catch (error) {
       toast(errorMessage(error), { tone: "error" });
     }

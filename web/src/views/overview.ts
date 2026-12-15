@@ -1,6 +1,7 @@
 import { dueInfo, formatLongToday, formatTime, greeting, isOverdue, todayISO } from "../dates";
 import { formatMinutes, isDayOff, missedSessions, sessionTime, sharedDaysOff, studyStreak, weekProgress } from "../plan";
 import { checkInControls } from "../ui/checkIn";
+import { materialChips } from "../ui/materials";
 import { gettingStartedCard } from "../ui/gettingStarted";
 import { ago, namesList } from "../ui/partnerDialog";
 import { CHEERS } from "../partner";
@@ -199,6 +200,7 @@ export function createOverview(ctx: Ctx): View {
                 h("span", { class: "muted" }, `${course.name} · ${formatTime(sessionTime(plan, session))} · ${session.minutes} min`),
               ),
               checkInControls(ctx.app, course, plan, session, today),
+              materialChips(course, session.module),
             ),
           ),
         ),
