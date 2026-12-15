@@ -18,6 +18,8 @@ export interface Ctx {
   openPlanWizard(course?: Course): void;
   /** Reschedule the rest of a study plan from today, after missed sessions. */
   openCatchUp(course: Course): void;
+  /** Days off from studying, across every plan. */
+  openTimeOff?(): void;
   /** Study partners (signed-in users): the dialog, and who progress is shared with. */
   openPartners?(): void;
   partners?: PartnersState;

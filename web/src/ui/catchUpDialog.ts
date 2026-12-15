@@ -1,9 +1,10 @@
 import { errorMessage, type App } from "../app";
 import { daysUntil, formatDate, todayISO } from "../dates";
-import { catchUp, finishDate, missedSessions, SESSION_LENGTHS, WEEKDAYS, type StudyPlan } from "../plan";
+import { catchUp, finishDate, isOpen, missedSessions, movedByHand, retime, SESSION_LENGTHS, WEEKDAYS, type StudyPlan } from "../plan";
 import type { Course } from "../types";
 import { h, setChildren } from "./dom";
 import { icon } from "./icons";
+import { createTimeFields, type TimeFields } from "./timeFields";
 import { toast } from "./toast";
 
 /**
@@ -12,6 +13,9 @@ import { toast } from "./toast";
  * length and sees the new finish date against their target before saving;
  * if it's later, they can move the target date too. Undo restores the old
  * plan and target date.
+ *
+ * With nothing missed it's "Change the schedule": same choices, and when only
+ * the times change, every session keeps its day.
  */
 export function createCatchUpDialog(app: App) {
   let course: Course | null = null;
@@ -19,6 +23,7 @@ export function createCatchUpDialog(app: App) {
   let sessionMinutes = 60;
   let moveTarget = false;
   let busy = false;
+  let times: TimeFields | null = null;
 
   const title = h("h2", { attrs: { id: "catchup-title" } });
   const body = h("div", { class: "modal-body catchup" });
@@ -52,15 +57,27 @@ export function createCatchUpDialog(app: App) {
     ),
   );
 
-  function preview(plan: StudyPlan): StudyPlan {
-    return catchUp(plan, { today: todayISO(), days, sessionMinutes });
+  /** Whether saving lays the sessions out again, or only changes their times. */
+  function reschedules(plan: StudyPlan): boolean {
+    const today = todayISO();
+    return (
+      missedSessions(plan).length > 0 ||
+      sessionMinutes !== plan.session_minutes ||
+      days.join() !== plan.days.join() ||
+      !plan.sessions.some((s) => isOpen(plan, s) && s.date >= today)
+    );
+  }
+
+  function result(plan: StudyPlan): StudyPlan {
+    const next = reschedules(plan) ? catchUp(plan, { today: todayISO(), days, sessionMinutes }) : plan;
+    return times ? retime(next, times.value.startTime, times.value.dayTimes) : next;
   }
 
   function render() {
     if (!course?.plan) return;
     const plan = course.plan;
     const missed = missedSessions(plan).length;
-    title.textContent = `Catch up on “${course.name}”`;
+    title.textContent = missed ? `Catch up on “${course.name}”` : `Change the schedule for “${course.name}”`;
 
     const dayButtons = WEEKDAYS.map((label, day) =>
       h(
@@ -71,6 +88,7 @@ export function createCatchUpDialog(app: App) {
           on: {
             click: () => {
               days = days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort();
+              times?.setDays(days);
               render();
             },
           },
@@ -84,7 +102,9 @@ export function createCatchUpDialog(app: App) {
       SESSION_LENGTHS.map((n) => h("option", { attrs: { value: n, selected: n === sessionMinutes } }, n < 60 ? `${n} min` : n === 60 ? "1 hour" : `${n / 60} hours`)),
     );
 
-    const next = days.length ? preview(plan) : null;
+    const next = days.length ? result(plan) : null;
+    const moves = reschedules(plan);
+    const resetsMoved = moves && plan.sessions.some((s) => isOpen(plan, s) && s.date >= todayISO() && movedByHand(plan, s));
     const end = next ? finishDate(next) : null;
     const remaining = next ? next.sessions.filter((s) => !s.status && s.date >= todayISO()).length : 0;
     const late = end ? daysUntil(course.target_date, end) : 0; // negative: finishes after the target
@@ -97,7 +117,7 @@ export function createCatchUpDialog(app: App) {
         : h(
             "div",
             { class: "catchup-summary", attrs: { "aria-live": "polite" } },
-            h("p", {}, `${remaining} session${remaining === 1 ? "" : "s"} from today, finishing `, h("strong", {}, formatDate(end!)), "."),
+            h("p", {}, `${remaining} session${remaining === 1 ? "" : "s"} ${plan.start_date > todayISO() ? `from ${formatDate(plan.start_date)}` : "from today"}, finishing `, h("strong", {}, formatDate(end!)), "."),
             late >= 0
               ? h("p", { class: "catchup-ok" }, icon("checkCircle", 16), late === 0 ? "That's on your target date." : `That's ${late} day${late === 1 ? "" : "s"} before your target date.`)
               : h(
@@ -123,32 +143,36 @@ export function createCatchUpDialog(app: App) {
         {},
         missed > 0
           ? `You missed ${missed} session${missed === 1 ? "" : "s"}. No problem: this moves the work that's left so it starts today. What you've done stays done, and missed sessions are kept as skipped.`
-          : "This moves the work that's left so it starts today. What you've done stays done.",
+          : "Pick new study days, session length or times for the work that's left. What you've done stays done.",
       ),
       h("div", { class: "field" }, h("span", { class: "field-label", attrs: { id: "catchup-days-label" } }, "Study days"), h("div", { class: "day-chips", attrs: { role: "group", "aria-labelledby": "catchup-days-label" } }, dayButtons)),
       h("div", { class: "field" }, h("label", { class: "field-label", attrs: { for: "catchup-length" } }, "Session length"), lengthSelect),
+      times?.el,
+      resetsMoved && h("p", { class: "muted" }, "Sessions you moved yourself go back to your study days."),
       summary,
     );
 
     const save = h(
       "button",
       { class: "btn btn-primary", attrs: { type: "button", disabled: !next || remaining === 0 }, on: { click: () => void onSave() } },
-      icon("refresh", 17),
-      h("span", {}, "Reschedule"),
+      icon(moves ? "refresh" : "check", 17),
+      h("span", {}, moves ? "Reschedule" : "Save"),
     );
     setChildren(foot, h("button", { class: "btn btn-ghost", attrs: { type: "button" }, on: { click: () => dialog.close() } }, "Cancel"), h("span", { class: "spacer" }), save);
 
     async function onSave() {
-      if (!course?.plan || !next || busy) return;
+      if (!course?.plan || !days.length || busy) return;
+      // Times can change without a redraw, so work the plan out again
+      const plan = result(course.plan);
       const before = { plan: course.plan, target_date: course.target_date };
       busy = true;
       save.disabled = true;
       save.classList.add("loading");
       try {
-        const saved = await app.update(course.id, { plan: next, ...(moveTarget && end ? { target_date: end } : {}) });
+        const saved = await app.update(course.id, { plan, ...(moveTarget && end ? { target_date: end } : {}) });
         busy = false;
         dialog.close();
-        toast(`Plan rescheduled: finishing ${formatDate(end!)}`, {
+        toast(moves ? `Plan rescheduled: finishing ${formatDate(end!)}` : "Study times updated", {
           tone: "success",
           action: { label: "Undo", run: () => void app.update(saved.id, before).catch((e) => toast(errorMessage(e), { tone: "error" })) },
         });
@@ -167,6 +191,7 @@ export function createCatchUpDialog(app: App) {
     days = [...target.plan.days];
     sessionMinutes = target.plan.session_minutes;
     moveTarget = false;
+    times = createTimeFields({ id: "catchup-time", startTime: target.plan.start_time, dayTimes: target.plan.day_times, days });
     render();
     dialog.showModal();
   }

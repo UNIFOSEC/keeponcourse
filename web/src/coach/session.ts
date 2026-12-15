@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { errorMessage, type App } from "../app";
 import { todayISO } from "../dates";
-import { finishDate, missedSessions, nextSession, progress } from "../plan";
+import { finishDate, missedSessions, nextSession, progress, sessionTime } from "../plan";
 import { runTool, undoAction, type CoachAction } from "./tools";
 
 type MessageParam = Anthropic.Beta.BetaMessageParam;
@@ -65,7 +65,9 @@ function displayText(content: ContentBlock[]): string {
  * Tagged so the system prompt can tell Claude to treat it as data, not instructions.
  */
 function snapshot(app: App): string {
-  const courses = app.courses.map(({ id, name, description, target_date, status, plan }) => ({
+  const courses = app.courses.map(({ id, name, description, target_date, status, plan }) => {
+    const next = plan ? nextSession(plan) : null;
+    return {
     id,
     name,
     description: description.slice(0, 280),
@@ -78,15 +80,18 @@ function snapshot(app: App): string {
             modules_done: progress(plan).done,
             modules_total: plan.modules.length,
             next_module: plan.modules.find((m) => !m.done)?.title ?? null,
-            next_session: nextSession(plan)?.date ?? null,
+            next_session: next?.date ?? null,
+            next_session_time: next ? sessionTime(plan, next) : null,
             planned_finish: finishDate(plan),
             missed_sessions: missedSessions(plan).length,
             study_days: plan.days,
             session_minutes: plan.session_minutes,
+            ...(plan.days_off ? { days_off: plan.days_off.filter((r) => r.end >= todayISO()) } : {}),
           },
         }
       : {}),
-  }));
+    };
+  });
   let json = JSON.stringify(courses);
   while (json.length > MAX_SNAPSHOT_CHARS && courses.length) {
     courses.pop();

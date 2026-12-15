@@ -1,5 +1,5 @@
 import { dueInfo, formatLongToday, formatTime, greeting, isOverdue, todayISO } from "../dates";
-import { formatMinutes, missedSessions, studyStreak, weekProgress } from "../plan";
+import { formatMinutes, isDayOff, missedSessions, sessionTime, sharedDaysOff, studyStreak, weekProgress } from "../plan";
 import { checkInControls } from "../ui/checkIn";
 import { gettingStartedCard } from "../ui/gettingStarted";
 import { ago, namesList } from "../ui/partnerDialog";
@@ -157,7 +157,8 @@ export function createOverview(ctx: Ctx): View {
       (course.plan?.sessions ?? [])
         .filter((s) => s.date === today && !course.plan!.modules[s.module]?.done)
         .map((session) => ({ course, plan: course.plan!, session })),
-    );
+    ).sort((a, b) => sessionTime(a.plan, a.session).localeCompare(sessionTime(b.plan, b.session)));
+    const off = isDayOff(sharedDaysOff(courses.flatMap((c) => (c.plan ? [c.plan] : [])), today), today);
     const behind = courses
       .filter((c) => c.plan && c.status !== "Completed")
       .map((course) => ({ course, missed: missedSessions(course.plan!, today).length }))
@@ -195,13 +196,13 @@ export function createOverview(ctx: Ctx): View {
                 "button",
                 { class: "study-main", attrs: { type: "button" }, on: { click: () => ctx.openCourse(course) } },
                 h("strong", {}, plan.modules[session.module].title),
-                h("span", { class: "muted" }, `${course.name} · ${formatTime(plan.start_time)} · ${session.minutes} min`),
+                h("span", { class: "muted" }, `${course.name} · ${formatTime(sessionTime(plan, session))} · ${session.minutes} min`),
               ),
               checkInControls(ctx.app, course, plan, session, today),
             ),
           ),
         ),
-      !todays.length && h("p", { class: "muted" }, "No study sessions today."),
+      !todays.length && h("p", { class: "muted" }, off ? "You're taking time off today. Enjoy it!" : "No study sessions today."),
       behind.length > 0 &&
         h(
           "ul",

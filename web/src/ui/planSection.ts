@@ -1,7 +1,7 @@
 import { errorMessage, type App } from "../app";
 import { formatDate, formatTime } from "../dates";
 import { downloadIcs } from "../ics";
-import { missedSessions, nextSession, progress, sessionProgress, type StudyPlan } from "../plan";
+import { missedSessions, nextSession, progress, sessionProgress, sessionTime, type StudyPlan } from "../plan";
 import type { Course } from "../types";
 import { checkInControls } from "./checkIn";
 import { cx, h, setChildren } from "./dom";
@@ -112,7 +112,7 @@ export function createPlanSection(app: App, { planCourse, catchUp }: { planCours
         { class: "plan-next" },
         icon(next ? "clock" : "checkCircle", 16),
         next
-          ? h("span", {}, "Next: ", h("strong", {}, `${formatDate(next.date)}, ${formatTime(plan.start_time)}`), ` · ${plan.modules[next.module].title}`)
+          ? h("span", {}, "Next: ", h("strong", {}, `${formatDate(next.date)}, ${formatTime(sessionTime(plan, next))}`), ` · ${plan.modules[next.module].title}`)
           : h("span", {}, done === total ? "All modules done. Nice work!" : "No more sessions scheduled."),
         next && checkInControls(app, course, plan, next),
         !next && done < total && missed === 0 &&
@@ -152,6 +152,13 @@ export function createPlanSection(app: App, { planCourse, catchUp }: { planCours
           icon("calendarPlus", 16),
           h("span", {}, "Add to calendar"),
         ),
+        next &&
+          h(
+            "button",
+            { class: "btn btn-secondary btn-sm", attrs: { type: "button" }, on: { click: () => catchUp(course) } },
+            icon("clock", 16),
+            h("span", {}, "Change schedule"),
+          ),
         h(
           "button",
           { class: "btn btn-secondary btn-sm", attrs: { type: "button" }, on: { click: () => planCourse(course) } },

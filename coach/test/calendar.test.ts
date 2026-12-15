@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildFeed, matchFeedPath, serveFeed } from "../src/calendar";
 
 const TOKEN = "a".repeat(64);
@@ -44,6 +44,11 @@ describe("buildFeed", () => {
     expect(starts(ics)).toEqual(["20261026T230000Z", "20261103T000000Z"]);
   });
 
+  it("uses a moved session's own time, and weekday times", () => {
+    const plan = { ...row().plan, day_times: { "1": "07:30", "2": "99:99" }, sessions: [{ date: "2026-10-26", module: 0 }, { date: "2026-10-27", module: 0 }, { date: "2026-11-02", module: 0, time: "12:00" }] };
+    expect(starts(buildFeed([row({ plan })], NOW))).toEqual(["20261026T113000Z", "20261027T230000Z", "20261102T170000Z"]);
+  });
+
   it("uses each learner's own time zone", () => {
     expect(starts(buildFeed([row({ timezone: "Asia/Tokyo" })], NOW))[0]).toBe("20261026T100000Z");
   });
@@ -82,7 +87,12 @@ describe("buildFeed", () => {
 });
 
 describe("serveFeed", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  // The feed leaves out old sessions, so the clock must match the fixture dates
+  beforeEach(() => void vi.useFakeTimers({ now: NOW, toFake: ["Date"] }));
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
   const env = { SUPABASE_URL: "https://db.example", SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test" };
 
   it("asks the database for the token's plans and returns a calendar", async () => {

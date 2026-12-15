@@ -3,12 +3,13 @@ import { errorMessage } from "../app";
 import { COACH_URL } from "../coach/session";
 import { addDays, formatDate, formatTime, todayISO, toISODate } from "../dates";
 import { downloadAllIcs } from "../ics";
-import type { PlanModule, PlanSession } from "../plan";
+import { isDayOff, sessionTime, type DaysOff, type PlanModule, type PlanSession } from "../plan";
 import type { Course } from "../types";
 import { button, emptyState, pageHeader, type Ctx, type View } from "../ui/components";
 import { cx, h, setChildren } from "../ui/dom";
 import { icon } from "../ui/icons";
 import { checkInControls } from "../ui/checkIn";
+import { canTakeTimeOff } from "../ui/timeOffDialog";
 import { toast } from "../ui/toast";
 
 interface Entry {
@@ -19,6 +20,8 @@ interface Entry {
 }
 
 const COLORS = 6;
+
+const entryTime = (e: Entry) => sessionTime(e.course.plan!, e.session);
 
 /** Date to show when the Calendar page opens next (e.g. a new plan's first session). */
 let pendingFocus: string | null = null;
@@ -41,6 +44,7 @@ function collect(courses: Course[]): { byDate: Map<string, Entry[]>; legend: { c
       byDate.set(session.date, list);
     }
   });
+  for (const list of byDate.values()) list.sort((a, b) => entryTime(a).localeCompare(entryTime(b)));
   return { byDate, legend: planned.map((course, i) => ({ course, color: i % COLORS })) };
 }
 
@@ -80,10 +84,12 @@ export function createCalendar(ctx: Ctx): View {
   const legend = h("div", { class: "cal-legend" });
   const body = h("div", { class: "cal-body" });
 
+  const timeOffBtn = button("Time off", () => ctx.openTimeOff?.(), { iconName: "sun" });
+
   const el = h(
     "div",
     { class: "page calendar-page" },
-    pageHeader("Calendar", "Your study sessions across every course.", button("Import syllabus", () => ctx.openPlanWizard(), { iconName: "upload" })),
+    pageHeader("Calendar", "Your study sessions across every course.", [timeOffBtn, button("Import syllabus", () => ctx.openPlanWizard(), { iconName: "upload" })]),
     body,
   );
 
@@ -111,7 +117,11 @@ export function createCalendar(ctx: Ctx): View {
     legend,
   );
 
+  let daysOff: DaysOff[] = [];
+
   function update() {
+    timeOffBtn.hidden = !ctx.openTimeOff || app.loadState !== "ready" || !app.store.supportsPlans || !canTakeTimeOff(app);
+    daysOff = app.courses.flatMap((c) => c.plan?.days_off ?? []);
     if (app.loadState !== "ready") {
       setChildren(body, h("div", { class: "skeleton card-skeleton" }));
       return;
@@ -158,12 +168,13 @@ export function createCalendar(ctx: Ctx): View {
       const date = addDays(start, i);
       const entries = byDate.get(date) ?? [];
       const inMonth = date.slice(0, 7) === month.slice(0, 7);
-      const label = `${formatDate(date)}: ${entries.length ? `${entries.length} session${entries.length === 1 ? "" : "s"}` : "no sessions"}`;
+      const off = isDayOff(daysOff, date);
+      const label = `${formatDate(date)}: ${entries.length ? `${entries.length} session${entries.length === 1 ? "" : "s"}` : "no sessions"}${off ? ", time off" : ""}`;
       cells.push(
         h(
           "button",
           {
-            class: cx("cal-cell", !inMonth && "is-outside", date === today && "is-today", date === selected && "is-selected", entries.length > 0 && "has-sessions"),
+            class: cx("cal-cell", !inMonth && "is-outside", date === today && "is-today", date === selected && "is-selected", off && "is-off", entries.length > 0 && "has-sessions"),
             attrs: { type: "button", role: "gridcell", "aria-label": label, "aria-selected": date === selected },
             on: {
               click: () => {
@@ -174,6 +185,7 @@ export function createCalendar(ctx: Ctx): View {
             },
           },
           h("span", { class: "cal-date" }, String(Number(date.slice(8)))),
+          off && !entries.length && h("span", { class: "cal-off", attrs: { "aria-hidden": "true" } }, "Off"),
           h(
             "span",
             { class: "cal-chips" },
@@ -182,7 +194,7 @@ export function createCalendar(ctx: Ctx): View {
                 "span",
                 {
                   class: cx("cal-chip", `c${e.color}`, (e.module.done || e.session.status) && "is-done"),
-                  attrs: { title: `${formatTime(e.course.plan!.start_time)} · ${e.course.name}: ${e.module.title}` },
+                  attrs: { title: `${formatTime(entryTime(e))} · ${e.course.name}: ${e.module.title}` },
                 },
                 e.course.name,
               ),
@@ -216,7 +228,7 @@ export function createCalendar(ctx: Ctx): View {
           "span",
           { class: "cal-entry-time" },
           showDate && h("span", {}, formatDate(e.session.date)),
-          h("span", { class: "muted" }, `${formatTime(plan.start_time)} · ${e.session.minutes} min`),
+          h("span", { class: "muted" }, `${formatTime(entryTime(e))} · ${e.session.minutes} min`),
         ),
       ),
       checkInControls(ctx.app, e.course, plan, e.session),
@@ -230,7 +242,7 @@ export function createCalendar(ctx: Ctx): View {
       h("h2", {}, selected === todayISO() ? `Today · ${formatDate(selected)}` : formatDate(selected)),
       entries.length
         ? h("ul", { class: "cal-list" }, entries.map((e) => entryRow(e, false)))
-        : h("p", { class: "muted" }, "No study sessions this day."),
+        : h("p", { class: "muted" }, isDayOff(daysOff, selected) ? "Time off. No study sessions this day." : "No study sessions this day."),
     );
   }
 

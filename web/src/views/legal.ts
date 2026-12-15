@@ -7,7 +7,7 @@ import { h, type Child } from "../ui/dom";
  * data handling changes, and update EFFECTIVE when you do.
  */
 
-const EFFECTIVE = "November 12, 2026";
+const EFFECTIVE = "December 15, 2026";
 const CONTACT_URL = "https://unifosec.github.io/#contact";
 /** Cookie-free visitor counts, only when a Cloudflare Web Analytics token is configured (see vite.config.ts) */
 const WEB_ANALYTICS = Boolean((import.meta.env.VITE_CF_ANALYTICS_TOKEN ?? "").trim());
@@ -45,7 +45,7 @@ export function createPrivacy(_ctx: Ctx): View {
       p("We store:"),
       list(
         "Your email address, used only to send you sign-in links and codes. There's no password.",
-        "Your courses and study plans (names, descriptions, dates, statuses, modules and scheduled sessions).",
+        "Your courses and study plans (names, descriptions, dates, statuses, modules, scheduled sessions and time off).",
         "If you turn on calendar sync: a private calendar link and your time zone.",
         "If you turn on the weekly check-in email: that setting, your time zone, and when it was last sent.",
         "Feedback you send, and any replies to it.",

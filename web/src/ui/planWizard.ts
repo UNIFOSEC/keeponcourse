@@ -5,21 +5,29 @@ import { downloadIcs } from "../ics";
 import {
   countConflicts,
   defaultStartDate,
-  suggestFreeTime,
+  suggestTimes,
   finishDate,
   PLAN_LIMITS,
   schedule,
   SESSION_LENGTHS,
+  sessionTime,
+  sharedDaysOff,
   slackDays,
+  tidyDayTimes,
   totalHours,
   WEEKDAYS,
+  type DaysOff,
+  type DayTimes,
   type PlanModule,
+  type PlanSession,
   type StudyPlan,
 } from "../plan";
 import type { Course } from "../types";
 import { LIMITS, isValidDate } from "../validation";
 import { cx, h, setChildren } from "./dom";
 import { icon } from "./icons";
+import { createTimeFields } from "./timeFields";
+import { describeDaysOff } from "./timeOffDialog";
 import { toast } from "./toast";
 import { focusCalendarOn } from "../views/calendar";
 
@@ -52,7 +60,7 @@ export function createPlanWizard(app: App, coach: CoachSession) {
   let pdf: File | null = null;
   let busy = false;
   let modules: DraftModule[] = [];
-  const opts = { startDate: defaultStartDate(), days: [1, 3, 5], sessionMinutes: 60, startTime: "19:00", targetDate: addDays(todayISO(), 56) };
+  const opts = { startDate: defaultStartDate(), days: [1, 3, 5], sessionMinutes: 60, startTime: "19:00", dayTimes: undefined as DayTimes | undefined, daysOff: [] as DaysOff[], targetDate: addDays(todayISO(), 56) };
 
   const title = h("h2", { attrs: { id: "plan-title" } });
   const body = h("div", { class: "modal-body plan-body" });
@@ -238,19 +246,22 @@ export function createPlanWizard(app: App, coach: CoachSession) {
     draftName = course?.name ?? (hint || outline?.course_name || "");
     draftDescription = course?.description ?? outline?.description ?? "";
     opts.startDate = defaultStartDate();
+    // Time off is shared by every course, so a new plan skips it too
+    opts.daysOff = sharedDaysOff(app.courses.flatMap((c) => (c.plan ? [c.plan] : [])));
     opts.targetDate = course?.target_date ?? addDays(opts.startDate, Math.max(1, outline?.suggested_weeks ?? 8) * 7);
     if (course?.plan) {
       // Rebuilding: keep the learner's schedule choices
       opts.days = [...course.plan.days];
       opts.sessionMinutes = course.plan.session_minutes;
       opts.startTime = course.plan.start_time;
+      opts.dayTimes = course.plan.day_times;
       // ...and progress, for modules with the same title
       const done = new Set(course.plan.modules.filter((m) => m.done).map((m) => m.title.toLowerCase()));
       modules = modules.map((m) => ({ ...m, done: done.has(m.title.toLowerCase()) }));
     }
     if (!course) {
       // New course: default to a target the default schedule actually meets
-      const end = finishDate({ sessions: schedule(modules, { startDate: opts.startDate, days: opts.days, sessionMinutes: opts.sessionMinutes }) });
+      const end = finishDate({ sessions: schedule(modules, { startDate: opts.startDate, days: opts.days, sessionMinutes: opts.sessionMinutes, daysOff: opts.daysOff }) });
       if (end && end > opts.targetDate) opts.targetDate = end;
     }
     renderReview();
@@ -351,6 +362,7 @@ export function createPlanWizard(app: App, coach: CoachSession) {
             click: (event) => {
               opts.days = opts.days.includes(day) ? opts.days.filter((d) => d !== day) : [...opts.days, day].sort();
               (event.currentTarget as HTMLElement).setAttribute("aria-pressed", String(opts.days.includes(day)));
+              times.setDays(opts.days);
               update();
             },
           },
@@ -368,10 +380,16 @@ export function createPlanWizard(app: App, coach: CoachSession) {
       { class: "input select", attrs: { id: "plan-length" }, on: { change: () => ((opts.sessionMinutes = Number(lengthSelect.value)), update()) } },
       SESSION_LENGTHS.map((n) => h("option", { attrs: { value: n, selected: n === opts.sessionMinutes } }, n < 60 ? `${n} min` : n === 60 ? "1 hour" : `${n / 60} hours`)),
     );
-    const timeInput = h("input", {
-      class: "input",
-      attrs: { type: "time", id: "plan-time", value: opts.startTime },
-      on: { input: () => /^\d{2}:\d{2}$/.test(timeInput.value) && (opts.startTime = timeInput.value) },
+    const times = createTimeFields({
+      id: "plan-time",
+      startTime: opts.startTime,
+      dayTimes: opts.dayTimes,
+      days: opts.days,
+      onChange: () => {
+        opts.startTime = times.value.startTime;
+        opts.dayTimes = times.value.dayTimes;
+        update();
+      },
     });
     const targetInput = h("input", {
       class: "input",
@@ -381,7 +399,7 @@ export function createPlanWizard(app: App, coach: CoachSession) {
 
     function update() {
       const usable = modules.filter((m) => m.title.trim());
-      const sessions = schedule(usable, { startDate: opts.startDate, days: opts.days, sessionMinutes: opts.sessionMinutes });
+      const sessions = schedule(usable, { startDate: opts.startDate, days: opts.days, sessionMinutes: opts.sessionMinutes, daysOff: opts.daysOff });
       const end = finishDate({ sessions });
       if (!usable.length || !opts.days.length || !end) {
         summary.className = "plan-summary";
@@ -392,8 +410,10 @@ export function createPlanWizard(app: App, coach: CoachSession) {
       const hours = totalHours(usable);
       // Other planned courses (not the one being rebuilt), to avoid double-booking
       const others = app.courses.filter((c) => c.plan && c.id !== course?.id).map((c) => ({ name: c.name, plan: c.plan! }));
-      const clash = countConflicts(sessions, opts.startTime, others);
-      const freeTime = clash.count ? suggestFreeTime(sessions, opts.startTime, others) : null;
+      const timeOf = (s: PlanSession) => sessionTime({ start_time: opts.startTime, day_times: opts.dayTimes }, s);
+      const clash = countConflicts(sessions, timeOf, others);
+      const freeTimes = clash.count ? suggestTimes(sessions, timeOf, others) : null;
+      const skipped = opts.daysOff.filter((r) => r.end >= opts.startDate && r.start <= end);
       summary.className = cx("plan-summary", slack >= 0 && !clash.count ? "is-ok" : "is-late");
       setChildren(summary, 
         icon(slack >= 0 ? "checkCircle" : "alert", 18),
@@ -410,6 +430,7 @@ export function createPlanWizard(app: App, coach: CoachSession) {
                 : `${slack} day${slack === 1 ? "" : "s"} before your target date.`
               : `${-slack} day${slack === -1 ? "" : "s"} after your target date. Add a study day, use longer sessions, or move the target.`,
           ),
+          skipped.length > 0 && h("span", {}, `Skips your time off: ${skipped.map(describeDaysOff).join(", ")}.`),
         ),
         slack < 0 &&
           h(
@@ -434,23 +455,19 @@ export function createPlanWizard(app: App, coach: CoachSession) {
             h(
               "span",
               {},
-              `${clash.count} session${clash.count === 1 ? " overlaps" : "s overlap"} with ${clash.names.join(" and ")} at ${formatTime(opts.startTime)}.`,
+              `${clash.count} session${clash.count === 1 ? " overlaps" : "s overlap"} with ${clash.names.join(" and ")}${opts.dayTimes ? "" : ` at ${formatTime(opts.startTime)}`}.`,
             ),
-            freeTime &&
+            freeTimes &&
               h(
                 "button",
                 {
                   class: "btn btn-secondary btn-sm",
                   attrs: { type: "button" },
                   on: {
-                    click: () => {
-                      opts.startTime = freeTime;
-                      timeInput.value = freeTime;
-                      update();
-                    },
+                    click: () => times.set(freeTimes),
                   },
                 },
-                `Move to ${formatTime(freeTime)}`,
+                `Move to ${Object.entries(freeTimes).map(([day, time]) => (opts.dayTimes ? `${WEEKDAYS[Number(day)]} ${formatTime(time)}` : formatTime(time))).filter((t, i, all) => all.indexOf(t) === i).join(", ")}`,
               ),
           ),
       );
@@ -469,7 +486,7 @@ export function createPlanWizard(app: App, coach: CoachSession) {
         { class: "plan-grid" },
         h("div", { class: "field" }, h("span", { class: "field-label", attrs: { id: "plan-days-label" } }, "Study days"), h("div", { class: "day-chips", attrs: { role: "group", "aria-labelledby": "plan-days-label" } }, dayButtons)),
         h("div", { class: "field" }, h("label", { class: "field-label", attrs: { for: "plan-length" } }, "Session length"), lengthSelect),
-        h("div", { class: "field" }, h("label", { class: "field-label", attrs: { for: "plan-time" } }, "Time"), timeInput),
+        times.el,
         h("div", { class: "field" }, h("label", { class: "field-label", attrs: { for: "plan-start" } }, "Start on"), startInput),
         h("div", { class: "field" }, h("label", { class: "field-label", attrs: { for: "plan-target" } }, "Target date"), targetInput),
       ),
@@ -504,9 +521,12 @@ export function createPlanWizard(app: App, coach: CoachSession) {
         session_minutes: opts.sessionMinutes,
         start_time: opts.startTime,
         start_date: opts.startDate,
+        ...(opts.daysOff.length ? { days_off: opts.daysOff } : {}),
         modules: planModules,
-        sessions: schedule(planModules, { startDate: opts.startDate, days: opts.days, sessionMinutes: opts.sessionMinutes }),
+        sessions: schedule(planModules, { startDate: opts.startDate, days: opts.days, sessionMinutes: opts.sessionMinutes, daysOff: opts.daysOff }),
       };
+      const dayTimes = tidyDayTimes(opts.dayTimes, opts.days, opts.startTime);
+      if (dayTimes) plan.day_times = dayTimes;
 
       busy = true;
       saveBtn.disabled = true;

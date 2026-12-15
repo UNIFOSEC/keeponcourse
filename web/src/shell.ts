@@ -13,6 +13,8 @@ import { createImportDialog } from "./ui/importDialog";
 import { createCatchUpDialog } from "./ui/catchUpDialog";
 import { createFeedbackDialog } from "./ui/feedbackDialog";
 import { initFocus } from "./ui/focusTimer";
+import { initMoveSession } from "./ui/moveSession";
+import { createTimeOffDialog } from "./ui/timeOffDialog";
 import { createPartnerDialog } from "./ui/partnerDialog";
 import { createPlanWizard } from "./ui/planWizard";
 import { createSettingsDialog } from "./ui/settingsDialog";
@@ -65,6 +67,7 @@ export function mountShell(root: HTMLElement, app: App): void {
   const coach = new CoachSession(app);
   const planWizard = createPlanWizard(app, coach);
   const catchUpDialog = createCatchUpDialog(app);
+  const timeOffDialog = createTimeOffDialog(app);
   const panel = createCoursePanel(app, (course) => planWizard.open(course), (course) => catchUpDialog.open(course));
   const settings = createSettingsDialog(app);
   const accountDialog = createAccountDialog(app, app.account, () => coach.reset(), coach.configured ? () => coach.sendSampleDigest() : undefined);
@@ -78,6 +81,7 @@ export function mountShell(root: HTMLElement, app: App): void {
     openAccount: () => accountDialog.open(),
     openPlanWizard: (course) => planWizard.open(course),
     openCatchUp: (course) => catchUpDialog.open(course),
+    openTimeOff: () => timeOffDialog.open(),
     openPartners: () => partnerDialog.open(),
     partners: partnerDialog.state,
   };
@@ -157,9 +161,10 @@ export function mountShell(root: HTMLElement, app: App): void {
   const skipLink = h("button", { class: "skip-link", attrs: { type: "button" }, on: { click: () => main.focus() } }, "Skip to content");
 
   const appEl = h("div", { class: "app" }, sidebar, main);
-  root.replaceChildren(skipLink, appEl, panel.el, settings.el, accountDialog.el, importDialog.el, planWizard.el, catchUpDialog.el, feedbackDialog.el, partnerDialog.el);
+  root.replaceChildren(skipLink, appEl, panel.el, settings.el, accountDialog.el, importDialog.el, planWizard.el, catchUpDialog.el, timeOffDialog.el, feedbackDialog.el, partnerDialog.el);
   initToasts(document.body);
   initFocus(app);
+  initMoveSession(app);
 
   function renderSource() {
     const kind = app.store.kind;

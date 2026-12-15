@@ -38,6 +38,13 @@ describe("buildIcs", () => {
     expect(starts).toEqual(["20261026T230000Z", "20261110T000000Z"]); // 7 PM EDT, then 7 PM EST
   });
 
+  it("uses a moved session's own time, and weekday times", () => {
+    const p = { ...plan(), day_times: { "1": "08:00" } };
+    p.sessions[2] = { ...p.sessions[2], date: "2026-11-10", time: "12:00" };
+    const starts = [...buildIcs([{ course, plan: p }], "2026-10-01").text.matchAll(/DTSTART:(\S+)/g)].map((m) => m[1]);
+    expect(starts).toEqual(["20261026T120000Z", "20261110T170000Z"]);
+  });
+
   it("follows RFC 5545: CRLF lines, folded at 75 octets, escaped text", () => {
     const { text } = buildIcs([{ course, plan: plan() }], "2026-10-01");
     expect(text.endsWith("\r\n")).toBe(true);

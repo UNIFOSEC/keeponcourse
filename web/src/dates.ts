@@ -34,6 +34,14 @@ export function formatDate(iso: string): string {
   return dateFormat.format(new Date(y, m - 1, d));
 }
 
+const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
+
+/** "Thu, Dec 17": for dates close enough that the weekday matters more than the year. */
+export function formatDay(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return dayFormat.format(new Date(y, m - 1, d));
+}
+
 export function formatLongToday(): string {
   return new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(new Date());
 }

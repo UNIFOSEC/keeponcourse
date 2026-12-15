@@ -9,6 +9,7 @@
  * Times are sent in UTC, converted from the user's chosen local study time in
  * their time zone, because every calendar app handles UTC identically.
  */
+import { sessionTime } from "./sessionTime";
 
 interface FeedEnv {
   SUPABASE_URL?: string;
@@ -21,15 +22,15 @@ interface FeedRow {
   timezone: string;
   plan: {
     start_time?: string;
+    day_times?: Record<string, string>;
     session_minutes?: number;
     modules?: { title?: string; summary?: string; done?: boolean }[];
-    sessions?: { date?: string; module?: number; minutes?: number; status?: string }[];
+    sessions?: { date?: string; module?: number; minutes?: number; status?: string; time?: string }[];
   };
 }
 
 const TOKEN = /^\/calendar\/([0-9a-f]{64})\.ics$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function matchFeedPath(pathname: string): string | null {
   return TOKEN.exec(pathname)?.[1] ?? null;
@@ -116,7 +117,6 @@ export function buildFeed(rows: FeedRow[], now = new Date()): string {
 
   for (const row of rows) {
     const plan = row.plan ?? {};
-    const time = typeof plan.start_time === "string" && TIME.test(plan.start_time) ? plan.start_time : "19:00";
     const modules = Array.isArray(plan.modules) ? plan.modules : [];
     const sessions = Array.isArray(plan.sessions) ? plan.sessions.slice(0, 400) : [];
     sessions.forEach((session, index) => {
@@ -132,7 +132,7 @@ export function buildFeed(rows: FeedRow[], now = new Date()): string {
         "BEGIN:VEVENT",
         `UID:koc-${row.course_id}-${index}-${session.date.replace(/-/g, "")}@keeponcourse`,
         `DTSTAMP:${stamp}`,
-        `DTSTART:${icsStamp(zonedToUtc(session.date, time, timeZone))}`,
+        `DTSTART:${icsStamp(zonedToUtc(session.date, sessionTime(plan, { date: session.date, time: session.time }), timeZone))}`,
         `DURATION:PT${minutes}M`,
         `SUMMARY:${escapeText(`Study: ${course} · ${title}`)}`,
         `DESCRIPTION:${escapeText(`Module ${(session.module as number) + 1} of ${modules.length}: ${title}\n${String(module.summary ?? "").slice(0, 200)}\n\nFrom your KeepOnCourse study plan.`)}`,

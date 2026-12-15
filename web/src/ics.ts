@@ -1,5 +1,5 @@
 import { todayISO } from "./dates";
-import type { StudyPlan } from "./plan";
+import { sessionTime, type StudyPlan } from "./plan";
 import type { Course } from "./types";
 
 /**
@@ -67,7 +67,7 @@ export function buildIcs(items: { course: Course; plan: StudyPlan }[], today = t
         "BEGIN:VEVENT",
         `UID:koc-${course.id}-${index}-${session.date.replace(/-/g, "")}@keeponcourse`,
         `DTSTAMP:${stamp}`,
-        `DTSTART:${icsStamp(localToUtc(session.date, plan.start_time))}`,
+        `DTSTART:${icsStamp(localToUtc(session.date, sessionTime(plan, session)))}`,
         `DURATION:PT${session.minutes}M`,
         `SUMMARY:${escapeText(`Study: ${course.name} · ${module.title}`)}`,
         `DESCRIPTION:${escapeText(`Module ${session.module + 1} of ${plan.modules.length}: ${module.title}\n${module.summary}\n\nFrom your KeepOnCourse study plan.`)}`,

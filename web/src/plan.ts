@@ -25,14 +25,27 @@ export interface PlanSession {
   status?: SessionStatus;
   /** Minutes actually studied, when the session was done with the focus timer */
   actual_minutes?: number;
+  /** "HH:MM" when the learner moved this session to a time of its own (see sessionTime) */
+  time?: string;
 }
+
+/** Days with no study sessions, both ends included (a vacation, exam week...). */
+export interface DaysOff {
+  start: string; // YYYY-MM-DD
+  end: string;
+}
+
+/** Start times for weekdays that differ from the plan's usual one, by weekday number ("0" = Sunday). */
+export type DayTimes = Record<string, string>;
 
 export interface StudyPlan {
   version: 1;
   days: number[]; // 0 = Sunday … 6 = Saturday
   session_minutes: number;
   start_time: string; // "HH:MM", local time
+  day_times?: DayTimes;
   start_date: string; // YYYY-MM-DD
+  days_off?: DaysOff[];
   modules: PlanModule[];
   sessions: PlanSession[];
 }
@@ -41,9 +54,10 @@ export interface ScheduleOptions {
   startDate: string;
   days: number[];
   sessionMinutes: number;
+  daysOff?: DaysOff[];
 }
 
-export const PLAN_LIMITS = { modules: 25, sessions: 400, hours: 60 } as const;
+export const PLAN_LIMITS = { modules: 25, sessions: 400, hours: 60, daysOff: 20, daysOffLength: 366 } as const;
 export const SESSION_LENGTHS = [30, 45, 60, 90, 120] as const;
 export const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
@@ -52,21 +66,36 @@ const weekday = (iso: string) => {
   return new Date(y, m - 1, d).getDay();
 };
 
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** When a session starts: its own time if it was moved, else its weekday's time, else the plan's. */
+export function sessionTime(plan: Pick<StudyPlan, "start_time" | "day_times">, session: Pick<PlanSession, "date" | "time">): string {
+  return session.time ?? plan.day_times?.[weekday(session.date)] ?? plan.start_time;
+}
+
+const bySchedule = (plan: Pick<StudyPlan, "start_time" | "day_times">) => (a: PlanSession, b: PlanSession) =>
+  a.date.localeCompare(b.date) || sessionTime(plan, a).localeCompare(sessionTime(plan, b)) || a.module - b.module;
+
+/** Still to do: not checked in, and its module isn't finished. */
+export const isOpen = (plan: Pick<StudyPlan, "modules">, s: PlanSession) => !s.status && !plan.modules[s.module]?.done;
+
+export const isDayOff = (daysOff: DaysOff[] | undefined, date: string) => (daysOff ?? []).some((r) => date >= r.start && date <= r.end);
+
 /** Lays modules out as sessions, in order, on the chosen weekdays. */
 export function schedule(modules: Pick<PlanModule, "hours">[], options: ScheduleOptions): PlanSession[] {
   const counts = modules.map((m) => Math.max(1, Math.ceil((m.hours * 60) / options.sessionMinutes)));
   return layOut(counts, options);
 }
 
-/** Places counts[i] sessions of module i, modules in order, skipping busy dates. */
-function layOut(counts: number[], { startDate, days, sessionMinutes }: ScheduleOptions, limit: number = PLAN_LIMITS.sessions, busy = new Set<string>()): PlanSession[] {
+/** Places counts[i] sessions of module i, modules in order, skipping busy dates and days off. */
+function layOut(counts: number[], { startDate, days, sessionMinutes, daysOff }: ScheduleOptions, limit: number = PLAN_LIMITS.sessions, busy = new Set<string>()): PlanSession[] {
   const sessions: PlanSession[] = [];
   if (days.length === 0 || sessionMinutes <= 0) return sessions;
   let date = startDate;
   for (let index = 0; index < counts.length; index++) {
     let remaining = counts[index];
     while (remaining > 0 && sessions.length < limit) {
-      if (days.includes(weekday(date)) && !busy.has(date)) {
+      if (days.includes(weekday(date)) && !busy.has(date) && !isDayOff(daysOff, date)) {
         sessions.push({ date, minutes: sessionMinutes, module: index });
         remaining--;
       }
@@ -194,6 +223,133 @@ export function setSessionStatus(
   return { plan: { ...plan, sessions, modules }, finishedModule };
 }
 
+// ------------------------------------------------------- moving one session
+
+/**
+ * Moves one open session to another date and time; the rest of the plan stays
+ * as it is. A time that's the usual one for that day isn't stored, so the
+ * session keeps following the plan.
+ */
+export function moveSession(plan: StudyPlan, index: number, date: string, time: string): StudyPlan {
+  const target = plan.sessions[index];
+  if (!target || !isOpen(plan, target) || !isValidDate(date) || !TIME.test(time)) return plan;
+  const { time: _old, ...rest } = target;
+  const moved: PlanSession = { ...rest, date };
+  if (sessionTime(plan, moved) !== time) moved.time = time;
+  return { ...plan, sessions: plan.sessions.map((s, i) => (i === index ? moved : s)).sort(bySchedule(plan)) };
+}
+
+// ------------------------------------------------------------------ time off
+
+/** Sorted, with overlapping ranges merged. */
+export function mergeDaysOff(ranges: DaysOff[]): DaysOff[] {
+  const out: DaysOff[] = [];
+  for (const r of [...ranges].sort((a, b) => a.start.localeCompare(b.start))) {
+    const last = out.at(-1);
+    if (last && r.start <= last.end) last.end = r.end > last.end ? r.end : last.end;
+    else out.push({ start: r.start, end: r.end });
+  }
+  return out;
+}
+
+/** Time off is shared by every plan: all ranges that aren't over yet. */
+export function sharedDaysOff(plans: Pick<StudyPlan, "days_off">[], today = todayISO()): DaysOff[] {
+  return mergeDaysOff(plans.flatMap((p) => p.days_off ?? []).filter((r) => r.end >= today));
+}
+
+const withDaysOff = (plan: StudyPlan, daysOff: DaysOff[], sessions: PlanSession[]): StudyPlan => {
+  const { days_off: _old, ...rest } = plan;
+  return { ...rest, ...(daysOff.length ? { days_off: daysOff } : {}), sessions };
+};
+
+/** The first study day on or after `from` that isn't off or taken. */
+function nextStudyDay(plan: StudyPlan, from: string, daysOff: DaysOff[], taken: Set<string>): string {
+  let date = from;
+  while (!plan.days.includes(weekday(date)) || isDayOff(daysOff, date) || taken.has(date)) date = addDays(date, 1);
+  return date;
+}
+
+/** The learner gave this session a time of its own, or a day outside the plan's. */
+export const movedByHand = (plan: Pick<StudyPlan, "days">, s: PlanSession) => s.time !== undefined || !plan.days.includes(weekday(s.date));
+
+/** Splits the sessions time off can move (open, from `from` on) from those that stay. */
+function movable(plan: StudyPlan, from: string): { open: PlanSession[]; rest: PlanSession[]; taken: Set<string> } {
+  const open = plan.sessions.filter((s) => isOpen(plan, s) && s.date >= from).sort(bySchedule(plan));
+  const rest = plan.sessions.filter((s) => !open.includes(s));
+  return { open, rest, taken: new Set(rest.filter((s) => s.date >= from && s.status).map((s) => s.date)) };
+}
+
+/**
+ * Adds days off: sessions that fall in them move to the next free study days,
+ * in order, and push later ones along only as far as needed. Sessions the
+ * learner moved by hand hold their place unless they're in the days off.
+ * `daysOff` is the complete list, with `added` in it. Sessions already missed
+ * stay missed.
+ */
+export function addDaysOff(plan: StudyPlan, daysOff: DaysOff[], added: DaysOff, today = todayISO()): StudyPlan {
+  const { open, rest, taken } = movable(plan, today);
+  const fixed = (s: PlanSession) => movedByHand(plan, s) && !isDayOff([added], s.date);
+  for (const s of open) if (fixed(s)) taken.add(s.date);
+  let pushing = false;
+  let previous = "";
+  const sessions = open.map((s) => {
+    if (fixed(s)) return s;
+    const hit = isDayOff([added], s.date);
+    if (!hit && (!pushing || s.date > previous)) {
+      pushing = false;
+      return s;
+    }
+    pushing = true;
+    const after = previous ? addDays(previous, 1) : s.date;
+    previous = nextStudyDay(plan, after > s.date ? after : s.date, daysOff, taken);
+    const { time: _time, ...moved } = s;
+    return { ...moved, date: previous };
+  });
+  return withDaysOff(plan, daysOff, [...rest, ...sessions].sort(bySchedule(plan)));
+}
+
+/**
+ * Removes days off: later sessions move back up to fill the freed study days,
+ * in order. Sessions the learner moved by hand stay put. `daysOff` is the list
+ * without `removed`.
+ */
+export function removeDaysOff(plan: StudyPlan, daysOff: DaysOff[], removed: DaysOff, today = todayISO()): StudyPlan {
+  const from = [today, removed.start, plan.start_date].sort().at(-1)!;
+  const { open, rest, taken } = movable(plan, from);
+  for (const s of open) if (movedByHand(plan, s)) taken.add(s.date);
+  let next = from;
+  const sessions = open.map((s) => {
+    if (movedByHand(plan, s)) return s;
+    const date = nextStudyDay(plan, next, daysOff, taken);
+    const earlier = date < s.date ? date : s.date;
+    next = addDays(earlier, 1);
+    return { ...s, date: earlier };
+  });
+  return withDaysOff(plan, daysOff, [...rest, ...sessions].sort(bySchedule(plan)));
+}
+
+// ------------------------------------------------------------- rescheduling
+
+/** The start times to store: only for study days, and only where they differ from the usual time. */
+export function tidyDayTimes(dayTimes: DayTimes | undefined, days: number[], startTime: string): DayTimes | undefined {
+  const entries = Object.entries(dayTimes ?? {}).filter(([day, time]) => days.includes(Number(day)) && TIME.test(time) && time !== startTime);
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+/** Changes when sessions start, without moving them to other days. */
+export function retime(plan: StudyPlan, startTime: string, dayTimes?: DayTimes): StudyPlan {
+  const { day_times: _old, ...rest } = plan;
+  const tidy = tidyDayTimes(dayTimes, plan.days, startTime);
+  // Sessions already checked in keep the time they had
+  const sessions = plan.sessions.map((s) => {
+    if (!s.status || s.time) return s;
+    const was = sessionTime(plan, s);
+    return was === sessionTime({ start_time: startTime, day_times: tidy }, s) ? s : { ...s, time: was };
+  });
+  const next: StudyPlan = { ...rest, start_time: startTime, ...(tidy ? { day_times: tidy } : {}), sessions };
+  return { ...next, sessions: [...sessions].sort(bySchedule(next)) };
+}
+
 export interface CatchUpOptions {
   today?: string;
   days?: number[];
@@ -205,7 +361,8 @@ export interface CatchUpOptions {
  * Done sessions stay where they are; past sessions that were never checked in
  * stay on record as skipped. Each unfinished module gets the time it still
  * needs (its hours minus the time already done), in the new session length,
- * on the chosen days, from today on.
+ * on the chosen days, from today on (or from the plan's start, if it hasn't
+ * started yet), around any days off.
  */
 export function catchUp(plan: StudyPlan, { today = todayISO(), days = plan.days, sessionMinutes = plan.session_minutes }: CatchUpOptions = {}): StudyPlan {
   const kept: PlanSession[] = [];
@@ -222,9 +379,11 @@ export function catchUp(plan: StudyPlan, { today = todayISO(), days = plan.days,
     return left > 0 ? Math.ceil(left / sessionMinutes) : 0;
   });
   const busy = new Set(kept.filter((s) => s.date >= today).map((s) => s.date));
-  const fresh = layOut(counts, { startDate: today, days, sessionMinutes }, Math.max(0, PLAN_LIMITS.sessions - kept.length), busy);
-  const sessions = [...kept, ...fresh].sort((a, b) => a.date.localeCompare(b.date) || a.module - b.module);
-  return { ...plan, days: [...days].sort(), session_minutes: sessionMinutes, sessions };
+  const fresh = layOut(counts, { startDate: plan.start_date > today ? plan.start_date : today, days, sessionMinutes, daysOff: plan.days_off }, Math.max(0, PLAN_LIMITS.sessions - kept.length), busy);
+  const { day_times: dayTimes, ...rest } = plan;
+  const tidy = tidyDayTimes(dayTimes, days, plan.start_time);
+  const next: StudyPlan = { ...rest, ...(tidy ? { day_times: tidy } : {}), days: [...days].sort(), session_minutes: sessionMinutes, sessions: [] };
+  return { ...next, sessions: [...kept, ...fresh].sort(bySchedule(next)) };
 }
 
 /** Days the plan finishes before (+) or after (−) the target date. */
@@ -245,7 +404,7 @@ export function sanitizePlan(value: unknown): StudyPlan | null {
   const days = Array.isArray(value.days) ? [...new Set(value.days.filter((d): d is number => Number.isInteger(d) && d >= 0 && d <= 6))].sort() : [];
   const minutes = Number(value.session_minutes);
   if (!days.length || !Number.isInteger(minutes) || minutes < 15 || minutes > 240) return null;
-  if (typeof value.start_time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value.start_time)) return null;
+  if (typeof value.start_time !== "string" || !TIME.test(value.start_time)) return null;
   if (!isValidDate(value.start_date)) return null;
   if (!Array.isArray(value.modules) || !Array.isArray(value.sessions)) return null;
 
@@ -272,10 +431,34 @@ export function sanitizePlan(value: unknown): StudyPlan | null {
       if (s.status === "done" || s.status === "skipped") session.status = s.status;
       const actual = Number(s.actual_minutes);
       if (session.status === "done" && Number.isInteger(actual) && actual >= 1 && actual <= 600) session.actual_minutes = actual;
+      if (typeof s.time === "string" && TIME.test(s.time)) session.time = s.time;
       return session;
     });
 
-  return { version: 1, days, session_minutes: minutes, start_time: value.start_time, start_date: value.start_date, modules, sessions };
+  const dayTimes = isObject(value.day_times)
+    ? tidyDayTimes(Object.fromEntries(Object.entries(value.day_times).filter((e): e is [string, string] => /^[0-6]$/.test(e[0]) && typeof e[1] === "string")), days, value.start_time)
+    : undefined;
+  const daysOff = Array.isArray(value.days_off)
+    ? mergeDaysOff(
+        value.days_off
+          .filter(isObject)
+          .slice(0, PLAN_LIMITS.daysOff)
+          .filter((r) => isValidDate(r.start) && isValidDate(r.end) && r.start <= r.end && daysUntil(r.end, r.start) < PLAN_LIMITS.daysOffLength)
+          .map((r) => ({ start: r.start as string, end: r.end as string })),
+      )
+    : [];
+
+  return {
+    version: 1,
+    days,
+    session_minutes: minutes,
+    start_time: value.start_time,
+    ...(dayTimes ? { day_times: dayTimes } : {}),
+    start_date: value.start_date,
+    ...(daysOff.length ? { days_off: daysOff } : {}),
+    modules,
+    sessions,
+  };
 }
 
 export function defaultStartDate(): string {
@@ -288,28 +471,53 @@ const toMinutes = (hhmm: string) => {
 };
 const fromMinutes = (total: number) => `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 
-interface OtherPlan {
+export interface OtherPlan {
   name: string;
   plan: StudyPlan;
 }
 
-/** How many of these sessions overlap sessions from other plans at the same time. */
-export function countConflicts(sessions: PlanSession[], startTime: string, others: OtherPlan[]): { count: number; names: string[] } {
-  const start = toMinutes(startTime);
+/** How many of these sessions overlap sessions from other plans at the same time. `startTime` is one time, or each session's. */
+export function countConflicts(sessions: PlanSession[], startTime: string | ((s: PlanSession) => string), others: OtherPlan[]): { count: number; names: string[] } {
   const names = new Set<string>();
   let count = 0;
   for (const session of sessions) {
+    const start = toMinutes(typeof startTime === "string" ? startTime : startTime(session));
     const end = start + session.minutes;
-    const clash = others.find(({ plan }) => {
-      const otherStart = toMinutes(plan.start_time);
-      return plan.sessions.some((s) => s.date === session.date && !s.status && !plan.modules[s.module]?.done && otherStart < end && start < otherStart + s.minutes);
-    });
+    const clash = others.find(({ plan }) =>
+      plan.sessions.some((s) => {
+        if (s.date !== session.date || !isOpen(plan, s)) return false;
+        const otherStart = toMinutes(sessionTime(plan, s));
+        return otherStart < end && start < otherStart + s.minutes;
+      }),
+    );
     if (clash) {
       count++;
       names.add(clash.name);
     }
   }
   return { count, names: [...names] };
+}
+
+/**
+ * Start times with no clashes, by weekday: one for every day when they all
+ * start at the same time, else only for the days that clash. Null when a day
+ * has no free time.
+ */
+export function suggestTimes(sessions: PlanSession[], timeOf: (s: PlanSession) => string, others: OtherPlan[]): DayTimes | null {
+  const byDay = new Map<string, PlanSession[]>();
+  for (const s of sessions) byDay.set(String(weekday(s.date)), [...(byDay.get(String(weekday(s.date))) ?? []), s]);
+  if (new Set(sessions.map(timeOf)).size === 1) {
+    const free = suggestFreeTime(sessions, timeOf(sessions[0]), others);
+    if (free) return Object.fromEntries([...byDay.keys()].map((day) => [day, free]));
+  }
+  const out: DayTimes = {};
+  for (const [day, list] of byDay) {
+    if (!countConflicts(list, timeOf, others).count) continue;
+    const free = suggestFreeTime(list, timeOf(list[0]), others);
+    if (!free) return null;
+    out[day] = free;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 /** The earliest start time (30-minute steps, from 6 AM to 10 PM) with no clashes. */

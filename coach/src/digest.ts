@@ -13,6 +13,7 @@
  * anyone; POST, including RFC 8058 one-click from the mail app, does it).
  * POST /digest/test sends a signed-in user a sample of their own email.
  */
+import { sessionTime } from "./sessionTime";
 import { bearerToken, type UsageEnv } from "./usage";
 
 export interface DigestEnv extends UsageEnv {
@@ -48,7 +49,6 @@ export interface DigestEmail {
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const TOKEN = /^[0-9a-f]{64}$/;
 const DAY_MS = 86_400_000;
 
@@ -83,11 +83,12 @@ interface Session {
   status?: string;
   /** Minutes measured by the focus timer */
   actual_minutes?: number;
+  /** Its own start time, when the learner moved it */
+  time?: string;
 }
 interface CourseWeek {
   name: string;
-  time: string;
-  week: { date: string; title: string; minutes: number }[];
+  week: { date: string; time: string; title: string; minutes: number }[];
   missed: number;
   finish: string | null;
   target: string;
@@ -95,7 +96,7 @@ interface CourseWeek {
 
 /** This week's view of one course's plan. The plan is user data, so it's read defensively. */
 function courseWeek(course: DigestCourse, today: string, monday: string, sunday: string): CourseWeek | null {
-  const plan = (course.plan ?? {}) as { modules?: unknown; sessions?: unknown; start_time?: unknown };
+  const plan = (course.plan ?? {}) as { modules?: unknown; sessions?: unknown; start_time?: unknown; day_times?: unknown };
   const modules = Array.isArray(plan.modules) ? (plan.modules as { title?: unknown; done?: unknown }[]) : [];
   const sessions = (Array.isArray(plan.sessions) ? (plan.sessions as Session[]) : []).filter(
     (s) => s && typeof s.date === "string" && DATE.test(s.date) && Number.isInteger(s.module) && modules[s.module],
@@ -103,14 +104,13 @@ function courseWeek(course: DigestCourse, today: string, monday: string, sunday:
   const open = (s: Session) => !s.status && modules[s.module]?.done !== true;
   const week = sessions
     .filter((s) => open(s) && s.date >= today && s.date >= monday && s.date <= sunday)
-    .map((s) => ({ date: s.date, title: String(modules[s.module].title ?? "Study session").slice(0, 80), minutes: Math.min(240, Math.max(15, Number(s.minutes) || 60)) }));
+    .map((s) => ({ date: s.date, time: sessionTime(plan, s), title: String(modules[s.module].title ?? "Study session").slice(0, 80), minutes: Math.min(240, Math.max(15, Number(s.minutes) || 60)) }));
   const missed = sessions.filter((s) => open(s) && s.date < today).length;
   if (!week.length && !missed) return null;
   const remaining = sessions.filter((s) => s.status !== "skipped").map((s) => s.date);
   return {
     name: String(course.name ?? "Course").slice(0, 100),
-    time: typeof plan.start_time === "string" && TIME.test(plan.start_time) ? plan.start_time : "19:00",
-    week: week.sort((a, b) => a.date.localeCompare(b.date)),
+    week: week.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time)),
     missed,
     finish: remaining.length ? remaining.sort().at(-1)! : null,
     target: typeof course.target_date === "string" && DATE.test(course.target_date) ? course.target_date : "",
@@ -181,7 +181,7 @@ export function buildDigest(user: DigestUser, { now = new Date(), appUrl = "http
   for (const c of courses) {
     lines.push(c.name);
     if (c.missed) lines.push(`  ${c.missed} missed session${c.missed === 1 ? "" : "s"}: catch up in one click at ${home}`);
-    for (const s of c.week) lines.push(`  ${dayLabel(s.date)}, ${timeLabel(c.time)}: ${s.title} (${s.minutes} min)`);
+    for (const s of c.week) lines.push(`  ${dayLabel(s.date)}, ${timeLabel(s.time)}: ${s.title} (${s.minutes} min)`);
     if (c.finish && c.target) lines.push(`  ${finishLine(c.finish, c.target)}`);
     lines.push("");
   }
@@ -197,7 +197,7 @@ export function buildDigest(user: DigestUser, { now = new Date(), appUrl = "http
       const rows = c.week
         .map(
           (s) =>
-            `<tr><td style="padding:6px 0;font-size:14px;color:#0f1a2e;white-space:nowrap;vertical-align:top;">${escapeHtml(dayLabel(s.date))}</td><td style="padding:6px 0 6px 12px;font-size:14px;${muted}vertical-align:top;">${escapeHtml(timeLabel(c.time))} · <strong style="color:#0f1a2e;">${escapeHtml(s.title)}</strong> (${s.minutes} min)</td></tr>`,
+            `<tr><td style="padding:6px 0;font-size:14px;color:#0f1a2e;white-space:nowrap;vertical-align:top;">${escapeHtml(dayLabel(s.date))}</td><td style="padding:6px 0 6px 12px;font-size:14px;${muted}vertical-align:top;">${escapeHtml(timeLabel(s.time))} · <strong style="color:#0f1a2e;">${escapeHtml(s.title)}</strong> (${s.minutes} min)</td></tr>`,
         )
         .join("");
       return `<tr><td style="padding:20px 32px 0;">

@@ -54,6 +54,17 @@ describe("buildDigest", () => {
     expect(email.text).toContain("Unsubscribe: https://coach.example/unsubscribe/x");
   });
 
+  it("shows a moved session's own time, and weekday times", () => {
+    const u = user();
+    const plan = u.courses[0].plan as { day_times?: unknown; sessions: { date: string; time?: string }[] };
+    plan.day_times = { "3": "07:15" };
+    plan.sessions.find((s) => s.date === "2026-11-16")!.time = "12:30";
+    const email = buildDigest(u, { now: NOW })!;
+    expect(email.text).toContain("Mon, Nov 16, 12:30 PM: Past tense");
+    expect(email.text).toContain("Wed, Nov 18, 7:15 AM: Travel");
+    expect(email.html).toContain("7:15 AM");
+  });
+
   it("recaps last week, and shows a streak of 2 weeks or more", () => {
     expect(buildDigest(user(), { now: NOW })!.text).toContain("Last week: 1 of 2 sessions done · 1h studied");
     const done = (date: string, actual_minutes?: number) => ({ date, module: 0, minutes: 60, status: "done", ...(actual_minutes ? { actual_minutes } : {}) });

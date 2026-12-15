@@ -742,6 +742,139 @@
   }
 }
 
+/* Move: the word next to other check-in buttons, only the icon in the narrow Upcoming list */
+.checkin:not(.checkin-ahead) .checkin-move .icon,
+.cal-upcoming .checkin-ahead .checkin-move span {
+  display: none;
+}
+.cal-upcoming .cal-entry-row:has(.checkin-ahead) {
+  flex-wrap: nowrap;
+}
+.cal-upcoming .cal-entry-row:has(.checkin-ahead) > .cal-entry {
+  flex-basis: 0;
+}
+.cal-upcoming .checkin {
+  gap: 4px;
+}
+.cal-upcoming .checkin-btn {
+  padding: 0 9px;
+}
+/* The "Next" line keeps its icon; its buttons go below */
+.plan-next > span:not(.checkin) {
+  flex: 1 1 calc(100% - 24px);
+  min-width: 0;
+}
+
+/* Days off in the month view */
+.cal-cell.is-off {
+  background: repeating-linear-gradient(135deg, var(--surface-2) 0 7px, var(--surface) 7px 14px);
+}
+.cal-off {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+/* Study times: one for every day, or one each */
+.plan-grid > .time-fields.is-split {
+  grid-column: 1 / -1;
+}
+.time-days {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 8px 16px;
+}
+.time-day {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.time-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+/* Move a session, and time off */
+.catchup > p,
+.catchup .field {
+  margin: 0;
+}
+.move-what {
+  display: grid;
+  gap: 2px;
+}
+.move-what .muted {
+  font-size: 13.5px;
+}
+.move-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.move-notes {
+  display: grid;
+  gap: 8px;
+}
+.move-notes:empty {
+  display: none;
+}
+.move-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--ip-soft);
+  color: var(--ip);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.timeoff-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+.timeoff-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.timeoff-list li + li {
+  border-top: 1px solid var(--border);
+}
+.timeoff-list li > span {
+  flex: 1;
+  min-width: 0;
+}
+.timeoff-change {
+  display: grid;
+  gap: 2px;
+  font-size: 13.5px;
+}
+.timeoff-late {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ip);
+  font-weight: 500;
+}
+
 .plan-conflict {
   display: flex;
   flex-wrap: wrap;

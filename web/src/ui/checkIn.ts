@@ -1,10 +1,11 @@
 import { errorMessage, type App } from "../app";
-import { todayISO } from "../dates";
+import { formatDay, todayISO } from "../dates";
 import { setSessionStatus, type PlanSession, type SessionStatus, type StudyPlan } from "../plan";
 import type { Course } from "../types";
 import { cx, h } from "./dom";
 import { startFocus } from "./focusTimer";
 import { icon } from "./icons";
+import { openMoveSession } from "./moveSession";
 import { toast } from "./toast";
 
 /**
@@ -34,9 +35,9 @@ export async function checkIn(app: App, course: Course, index: number, status: S
 }
 
 /**
- * Check-in controls for one session: Done / Skip when it's today or past and
- * still open, or its status with an Undo when it's checked in. Nothing for
- * future sessions or sessions of finished modules.
+ * Controls for one session: Start / Done / Skip / Move when it's today or past
+ * and still open, only Move when it's ahead, or its status with an Undo when
+ * it's checked in. Nothing for sessions of finished modules.
  */
 export function checkInControls(app: App, course: Course, plan: StudyPlan, session: PlanSession, today = todayISO()): HTMLElement | null {
   const index = plan.sessions.indexOf(session);
@@ -53,8 +54,15 @@ export function checkInControls(app: App, course: Course, plan: StudyPlan, sessi
       ),
     );
   }
-  if (session.date > today || plan.modules[session.module]?.done) return null;
+  if (plan.modules[session.module]?.done) return null;
   const title = plan.modules[session.module]?.title ?? "session";
+  const move = h(
+    "button",
+    { class: "checkin-btn checkin-move", attrs: { type: "button", title: "Move to another day or time", "aria-label": `Move "${title}" session on ${formatDay(session.date)}` }, on: { click: () => openMoveSession(course, session) } },
+    icon("calendar", 14),
+    h("span", {}, "Move"),
+  );
+  if (session.date > today) return h("span", { class: "checkin checkin-ahead" }, move);
   return h(
     "span",
     { class: "checkin" },
@@ -75,5 +83,6 @@ export function checkInControls(app: App, course: Course, plan: StudyPlan, sessi
       { class: "checkin-btn", attrs: { type: "button", "aria-label": `Skip "${title}" session` }, on: { click: () => void checkIn(app, course, index, "skipped") } },
       "Skip",
     ),
+    move,
   );
 }
