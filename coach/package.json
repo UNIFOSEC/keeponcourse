@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "mock": "node dev/mock-anthropic.mjs",
     "dev:node": "node dev/node-dev.mjs",
+    "push-keys": "node scripts/push-keys.mjs",
     "test": "vitest run"
   },
   "license": "MIT",

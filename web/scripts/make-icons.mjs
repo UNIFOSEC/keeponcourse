@@ -8,6 +8,8 @@
  * - icon-192.png, icon-512.png: the logo with rounded corners (purpose "any")
  * - icon-maskable-512.png: full-bleed background, logo inside the 80% safe
  *   zone, so Android can crop it to any shape (purpose "maskable")
+ * - badge-96.png: the compass alone, white on transparent; Android shows its
+ *   outline in the status bar for session reminders
  * - apple-touch-icon.png (180): full-bleed; iOS rounds the corners itself
  */
 import { chromium } from "@playwright/test";
@@ -26,7 +28,10 @@ const rounded = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><de
 const fullBleed = (scale) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs>${GRADIENT}</defs><rect width="32" height="32" fill="url(#g)"/><g transform="translate(16 16) scale(${scale}) translate(-16 -16)">${COMPASS}</g></svg>`;
 
+const badge = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 24 24"><circle cx="16" cy="16" r="9.5" fill="none" stroke="#fff" stroke-width="2.6"/><path d="M20.6 11.4 18.2 18.2 11.4 20.6 13.8 13.8Z" fill="#fff"/></svg>`;
+
 const icons = [
+  { file: "badge-96.png", size: 96, svg: badge },
   { file: "icon-192.png", size: 192, svg: rounded },
   { file: "icon-512.png", size: 512, svg: rounded },
   { file: "icon-maskable-512.png", size: 512, svg: fullBleed(0.72) },

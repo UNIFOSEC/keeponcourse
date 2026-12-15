@@ -1,8 +1,10 @@
 import type { Account } from "../account";
 import { errorMessage, type App } from "../app";
 import { readString, writeString } from "../data/storage";
+import type { Reminders } from "../reminders";
 import { h } from "./dom";
 import { icon } from "./icons";
+import { createReminderSettings } from "./reminderSettings";
 import { toast } from "./toast";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -12,7 +14,8 @@ const LAST_EMAIL_KEY = "koc.signin.email";
 const CODE = /^\d{6,10}$/;
 
 /** Sign in with an email link or code, or manage the signed-in account. */
-export function createAccountDialog(app: App, account: Account, onAccountChange: () => void, sendSample?: () => Promise<string>) {
+export function createAccountDialog(app: App, account: Account, onAccountChange: () => void, sendSample?: () => Promise<string>, reminders?: Reminders) {
+  const reminderSettings = reminders && createReminderSettings(reminders, "account-reminders");
   /** The weekly check-in setting: null while loading, undefined when it couldn't be loaded */
   let weekly: boolean | null | undefined = null;
   let weeklyBusy = false;
@@ -281,6 +284,7 @@ export function createAccountDialog(app: App, account: Account, onAccountChange:
           h("span", { class: "muted" }, icon("cloud", 14), count === null ? " Synced" : ` ${count} course${count === 1 ? "" : "s"}, synced`),
         ),
       ),
+      ...(reminderSettings ? [reminderSettings.el] : []),
       weeklySection(),
       h(
         "div",
@@ -298,6 +302,7 @@ export function createAccountDialog(app: App, account: Account, onAccountChange:
             attrs: { type: "button" },
             on: {
               click: async () => {
+                await reminders?.pause();
                 await account.signOut();
                 dialog.close();
                 onAccountChange();
@@ -401,6 +406,7 @@ export function createAccountDialog(app: App, account: Account, onAccountChange:
       deleteBtn.disabled = true;
       try {
         await account.deleteAccount();
+        void reminders?.pause();
         writeString(LAST_EMAIL_KEY, null);
         dialog.close();
         onAccountChange();
@@ -430,7 +436,10 @@ export function createAccountDialog(app: App, account: Account, onAccountChange:
   }
 
   account.subscribe(() => {
-    if (account.signedIn && weekly === null && dialog.open) void loadWeekly();
+    if (account.signedIn && weekly === null && dialog.open) {
+      void loadWeekly();
+      reminderSettings?.show();
+    }
     if (account.signedIn) {
       sentTo = null;
       codeOnly = false;
@@ -442,7 +451,10 @@ export function createAccountDialog(app: App, account: Account, onAccountChange:
   });
 
   function open() {
-    if (account.signedIn) void loadWeekly();
+    if (account.signedIn) {
+      void loadWeekly();
+      reminderSettings?.show();
+    }
     render();
     dialog.showModal();
   }

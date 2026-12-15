@@ -97,6 +97,16 @@ An hourly cron trigger (`src/digest.ts`) emails users who turned the weekly chec
 
 `APP_URL`, `PUBLIC_URL` (this Worker's URL, for unsubscribe links) and `DIGEST_FROM` are plain vars in `wrangler.jsonc`. Emails go out in one Resend batch per hourly run (at most 100 people), with `List-Unsubscribe` one-click headers; if sending fails, those users aren't marked as sent, so the next hourly run retries. On Resend's free plan, keep in mind its daily sending limit.
 
+### Session reminders
+
+A cron trigger every 5 minutes (`src/reminders.ts`) notifies people whose study session is about to start, on each device where they turned reminders on. The database picks the sessions (`claim_reminders`, using the same job key as the weekly email) and records each one, so it goes out once per device. Messages are encrypted for the device and signed (Web Push: RFC 8291 and VAPID) with the runtime's own cryptography in `src/push.ts`. Until it's set up, the app doesn't show the setting:
+
+1. Set up `DIGEST_JOB_KEY` as for the weekly email, if it isn't yet.
+2. Re-run [`supabase/schema.sql`](../supabase/schema.sql).
+3. From this folder: `npm run push-keys`. It creates the signing key and stores it as the secret `VAPID_KEYS`, without printing it or writing it to a file. The app gets the public half from `GET /push/key`.
+
+Don't replace `VAPID_KEYS` without a reason: devices stop getting reminders until the person next opens the app, which renews them. Each run sends at most 40 reminders, because Workers' free plan allows 50 outgoing requests per run; on a paid plan, raise `MAX_PER_RUN`. Devices whose subscription has ended (404 or 410) are forgotten, and reminders a push service couldn't take (429, 5xx, network) are retried on the next run while there's still time.
+
 ## API
 
 `POST /chat` with `{ "messages": [...] }` (Claude Messages API format). The response is newline-delimited JSON:
@@ -123,5 +133,7 @@ Send `Authorization: Bearer <Supabase access token>` to use a signed-in user's a
 `GET /unsubscribe/<token>` shows a confirm button and `POST` to the same URL unsubscribes (mail apps' one-click unsubscribe POSTs there; link scanners that only GET can't unsubscribe anyone). `POST /digest/test` (signed in, from the app) emails the caller a sample of their weekly check-in, at most 3 a day.
 
 `POST /partners/invite` (signed in, from the app) emails a study partner their invite link: `{ invite_id, email, reply_to }`. The invite must belong to the caller, the email is a fixed template whose only user text is their display name (which must look like a name), the address is used once and not stored, `reply_to` adds the caller's verified address, and each account can send 5 a day. Uses the same `RESEND_API_KEY` as the weekly email.
+
+`GET /push/key` returns the public key browsers subscribe to session reminders with, or 503 until reminders are set up. `POST /push/test` with `{ "endpoint" }` (signed in, from the app) sends a test notification, only to a device the caller has turned reminders on for, at most 10 a day.
 
 `GET /health` returns `{"ok":true,"model":"..."}`.

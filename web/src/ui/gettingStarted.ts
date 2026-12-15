@@ -6,8 +6,8 @@ import { cx, h } from "./dom";
 import { icon, type IconName } from "./icons";
 
 /**
- * "Getting started" on the Overview for a new account: six steps from an
- * empty list to a working routine, with someone following along. Each ticks itself off as it's done; the
+ * "Getting started" on the Overview for a new account: the steps from an
+ * empty list to a working routine, with someone following along. Each ticks itself off as it is done; the
  * card disappears when all are done, or when hidden.
  */
 
@@ -40,6 +40,8 @@ export function gettingStartedCard(ctx: Ctx, courses: Course[], rerender: () => 
     );
   }
   const weeklyOn = weekly.get(state.userId) === true;
+  // Not while rendering: the answer redraws this card
+  if (ctx.reminders?.status === "idle") queueMicrotask(() => ctx.reminders?.ensure());
 
   const unplanned = courses.find((c) => !c.plan && c.status !== "Completed");
   const steps: Step[] = [
@@ -98,6 +100,18 @@ export function gettingStartedCard(ctx: Ctx, courses: Course[], rerender: () => 
         ? h("button", { class: "btn btn-secondary btn-sm", attrs: { type: "button" }, on: { click: () => void promptInstall().then(rerender) } }, h("span", {}, "Install app"))
         : h("a", { class: "btn btn-secondary btn-sm", attrs: { href: "#/about" } }, h("span", {}, "How to install")),
     },
+    // After installing: iPhones only allow notifications once the app is on the Home Screen
+    ...(ctx.reminders && ["on", "off", "install"].includes(ctx.reminders.status)
+      ? [
+          {
+            done: ctx.reminders.status === "on",
+            icon: "bell" as const,
+            title: "Turn on session reminders",
+            text: "A notification on this device before each study session, so you don't have to remember.",
+            action: h("button", { class: "btn btn-secondary btn-sm", attrs: { type: "button" }, on: { click: () => ctx.openAccount() } }, h("span", {}, "Turn them on")),
+          },
+        ]
+      : []),
   ];
 
   const done = steps.filter((s) => s.done).length;

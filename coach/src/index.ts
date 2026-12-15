@@ -14,14 +14,15 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { matchFeedPath, serveFeed } from "./calendar";
 import { handlePartnerInvite } from "./invite";
-import { handleDigestTest, handleUnsubscribe, matchUnsubscribePath, runWeeklyDigest, type DigestEnv } from "./digest";
+import { handleDigestTest, handleUnsubscribe, matchUnsubscribePath, runWeeklyDigest } from "./digest";
 import { planFromSyllabus, validatePlanRequest } from "./planner";
 import { SYSTEM_PROMPT, TOOLS } from "./prompt";
+import { handlePushKey, handlePushTest, runReminders, type RemindersEnv } from "./reminders";
 import { accountStats, anonHistory, estimateCost, rollUpAnon, StatsError, type TokenCounts } from "./stats";
 import { bearerToken, limitOf, peekUsage, recordTokens, useMessage, UsageError, type Usage } from "./usage";
 import { RequestError, validateMessages } from "./validate";
 
-export interface Env extends DigestEnv {
+export interface Env extends RemindersEnv {
   ANTHROPIC_API_KEY: string;
   /** Comma-separated list, e.g. "https://unifosec.github.io,http://localhost:5173" */
   ALLOWED_ORIGINS: string;
@@ -83,6 +84,14 @@ export default {
       if (request.method !== "POST") return json({ error: "Use POST" }, 405, cors);
       if (!origin) return json({ error: "This origin isn't allowed to use Coach.", code: "forbidden" }, 403);
       return handlePartnerInvite(request, env, cors);
+    }
+
+    // Session reminders: the public key browsers subscribe with, and a test notification
+    if (url.pathname === "/push/key" || url.pathname === "/push/test") {
+      const method = url.pathname === "/push/key" ? "GET" : "POST";
+      if (request.method !== method) return json({ error: `Use ${method}` }, 405, cors);
+      if (!origin) return json({ error: "This origin isn't allowed to use Coach.", code: "forbidden" }, 403);
+      return method === "GET" ? handlePushKey(env, cors) : handlePushTest(request, env, cors);
     }
 
     // Today's allowance, for the app's "N messages left today"
@@ -155,6 +164,9 @@ export default {
     if (controller.cron === DAILY_ROLLUP) {
       // Keep yesterday's anonymous totals before the per-visitor counters expire
       if (env.COACH_USAGE) ctx.waitUntil(rollUpAnon(env.COACH_USAGE).then(() => undefined));
+    } else if (controller.cron === REMINDERS) {
+      // Every 5 minutes: notifications for study sessions about to start
+      ctx.waitUntil(runReminders(env).then(() => undefined));
     } else {
       // Hourly: weekly check-in emails for users whose Monday morning it is
       ctx.waitUntil(runWeeklyDigest(env).then(() => undefined));
@@ -163,6 +175,7 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 const DAILY_ROLLUP = "15 0 * * *";
+const REMINDERS = "*/5 * * * *";
 
 /** Token counts from a Claude response's usage block. */
 function tokensOf(usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null }): TokenCounts {

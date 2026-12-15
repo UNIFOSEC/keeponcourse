@@ -14,6 +14,7 @@ import { createCatchUpDialog } from "./ui/catchUpDialog";
 import { createFeedbackDialog } from "./ui/feedbackDialog";
 import { initFocus } from "./ui/focusTimer";
 import { initMoveSession } from "./ui/moveSession";
+import { initReminderActions } from "./ui/reminderActions";
 import { createTimeOffDialog } from "./ui/timeOffDialog";
 import { createPartnerDialog } from "./ui/partnerDialog";
 import { createPlanWizard } from "./ui/planWizard";
@@ -30,6 +31,7 @@ import { createCourses } from "./views/courses";
 import { createOverview } from "./views/overview";
 import { createPartnerPage } from "./views/partner";
 import { isPartnerHash } from "./partner";
+import { Reminders } from "./reminders";
 
 type Route = "overview" | "courses" | "calendar" | "coach" | "about" | "privacy" | "terms" | "stats" | "welcome" | "partner";
 
@@ -70,7 +72,8 @@ export function mountShell(root: HTMLElement, app: App): void {
   const timeOffDialog = createTimeOffDialog(app);
   const panel = createCoursePanel(app, (course) => planWizard.open(course), (course) => catchUpDialog.open(course));
   const settings = createSettingsDialog(app);
-  const accountDialog = createAccountDialog(app, app.account, () => coach.reset(), coach.configured ? () => coach.sendSampleDigest() : undefined);
+  const reminders = new Reminders(app.account, { key: () => coach.pushKey(), test: (endpoint) => coach.sendTestReminder(endpoint) });
+  const accountDialog = createAccountDialog(app, app.account, () => coach.reset(), coach.configured ? () => coach.sendSampleDigest() : undefined, reminders);
   const importDialog = createImportDialog(app);
   const partnerDialog = createPartnerDialog(app, () => view?.update(), coach.configured ? (id, email, replyTo) => coach.sendPartnerInvite(id, email, replyTo) : undefined);
   const ctx: Ctx = {
@@ -84,6 +87,7 @@ export function mountShell(root: HTMLElement, app: App): void {
     openTimeOff: () => timeOffDialog.open(),
     openPartners: () => partnerDialog.open(),
     partners: partnerDialog.state,
+    reminders,
   };
 
   const main = h("main", { class: "main", attrs: { id: "main", tabindex: -1 } });
@@ -165,6 +169,7 @@ export function mountShell(root: HTMLElement, app: App): void {
   initToasts(document.body);
   initFocus(app);
   initMoveSession(app);
+  initReminderActions(app);
 
   function renderSource() {
     const kind = app.store.kind;
@@ -276,6 +281,11 @@ export function mountShell(root: HTMLElement, app: App): void {
       navigate();
       view?.focusSearch?.();
     }
+  });
+
+  // Getting started ticks off its reminders step
+  reminders.subscribe(() => {
+    if (route === "overview") view?.update();
   });
 
   renderSource();

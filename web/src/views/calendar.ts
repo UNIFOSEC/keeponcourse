@@ -8,6 +8,7 @@ import type { Course } from "../types";
 import { button, emptyState, pageHeader, type Ctx, type View } from "../ui/components";
 import { cx, h, setChildren } from "../ui/dom";
 import { icon } from "../ui/icons";
+import { createReminderSettings } from "../ui/reminderSettings";
 import { checkInControls } from "../ui/checkIn";
 import { canTakeTimeOff } from "../ui/timeOffDialog";
 import { toast } from "../ui/toast";
@@ -81,6 +82,7 @@ export function createCalendar(ctx: Ctx): View {
   const dayPanel = h("section", { class: "card cal-day", attrs: { "aria-live": "polite" } });
   const upcoming = h("section", { class: "card cal-upcoming" });
   const sync = h("section", { class: "card cal-sync" });
+  const reminderSettings = ctx.reminders && createReminderSettings(ctx.reminders, "calendar-reminders");
   const legend = h("div", { class: "cal-legend" });
   const body = h("div", { class: "cal-body" });
 
@@ -154,8 +156,9 @@ export function createCalendar(ctx: Ctx): View {
     renderDay(byDate);
     renderUpcoming(byDate);
     renderSync();
+    reminderSettings?.show();
     if (!body.contains(calendarCard)) {
-      setChildren(body, h("div", { class: "cal-main" }, calendarCard, dayPanel), h("aside", { class: "cal-side" }, sync, upcoming));
+      setChildren(body, h("div", { class: "cal-main" }, calendarCard, dayPanel), h("aside", { class: "cal-side" }, reminderSettings?.el, sync, upcoming));
     }
   }
 
@@ -387,5 +390,12 @@ export function createCalendar(ctx: Ctx): View {
   });
 
   update();
-  return { el, update, destroy: unsubscribeAccount };
+  return {
+    el,
+    update,
+    destroy() {
+      unsubscribeAccount();
+      reminderSettings?.destroy();
+    },
+  };
 }

@@ -1,4 +1,5 @@
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
+import type { PushDevice } from "./reminders";
 
 /**
  * Accounts (Supabase Auth, passwordless email links).
@@ -174,6 +175,27 @@ export class Account {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const { error } = await sb.rpc("set_weekly_checkin", { enabled, tz });
     if (error) throw new Error("Couldn't save your email settings. Please try again.");
+  }
+
+  /** This browser's session reminder setting, or null when it's off here. */
+  async pushDevice(endpoint: string): Promise<{ lead: number; timezone: string } | null> {
+    const sb = await client();
+    const { data, error } = await sb.rpc("my_push_device", { push_endpoint: endpoint });
+    if (error) throw new Error("Couldn't load your reminder settings.");
+    const d = data as { lead_minutes?: unknown; timezone?: unknown } | null;
+    return d && typeof d.lead_minutes === "number" ? { lead: d.lead_minutes, timezone: String(d.timezone) } : null;
+  }
+
+  async savePushDevice(device: PushDevice): Promise<void> {
+    const sb = await client();
+    const { error } = await sb.rpc("save_push_device", { push_endpoint: device.endpoint, push_p256dh: device.p256dh, push_auth: device.auth, lead: device.lead, tz: device.timezone });
+    if (error) throw new Error("Couldn't save your reminder settings. Please try again.");
+  }
+
+  async deletePushDevice(endpoint: string): Promise<void> {
+    const sb = await client();
+    const { error } = await sb.rpc("delete_push_device", { push_endpoint: endpoint });
+    if (error) throw new Error("Couldn't turn reminders off. Please try again.");
   }
 
   /** The signed-in user's access token (for Coach), or null when signed out. */

@@ -189,6 +189,23 @@ export class CoachSession {
     return body.to ?? "";
   }
 
+  /** The key browsers subscribe to session reminders with, or null when reminders aren't set up. */
+  async pushKey(): Promise<string | null> {
+    if (!this.configured) return null;
+    const response = await fetch(`${COACH_URL}/push/key`);
+    if (response.status === 503 || response.status === 404) return null;
+    const body = (await response.json().catch(() => null)) as { key?: unknown } | null;
+    if (!response.ok || typeof body?.key !== "string") throw new CoachError("Couldn't load your reminder settings.");
+    return body.key;
+  }
+
+  /** Sends this browser a test notification. */
+  async sendTestReminder(endpoint: string): Promise<void> {
+    const response = await this.fetchWithAuth("/push/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint }) });
+    const body = (await response.json().catch(() => null)) as { ok?: boolean; error?: string; code?: string } | null;
+    if (!response.ok || !body?.ok) throw new CoachError(body?.error ?? `Couldn't send the test (HTTP ${response.status}).`, body?.code);
+  }
+
   /** Emails a study partner their invite link (the address isn't stored). */
   async sendPartnerInvite(inviteId: number, email: string, replyTo: boolean): Promise<void> {
     if (!this.configured) throw new CoachError("Email invites aren't available here. Copy the link instead.", "config");

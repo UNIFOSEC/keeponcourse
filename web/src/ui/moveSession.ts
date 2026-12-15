@@ -27,6 +27,43 @@ export function openMoveSession(course: Course, session: PlanSession): void {
   controller?.open(course, session);
 }
 
+/** The timer finds its session by day, so a session can't be moved away under it. */
+function timerRunning(course: Course, plan: StudyPlan, s: PlanSession): boolean {
+  const focus = loadFocus();
+  const running = Boolean(focus && focus.courseId === course.id && plan.sessions[findSession(plan, focus)] === s);
+  if (running) toast("The focus timer is running for this session. Finish or discard it first.", { tone: "error" });
+  return running;
+}
+
+async function saveMove(app: App, courseId: number, before: StudyPlan, index: number, date: string, time: string, note = ""): Promise<void> {
+  await app.update(courseId, { plan: moveSession(before, index, date, time) });
+  toast(`Session moved to ${formatDay(date)} at ${formatTime(time)}${note}`, {
+    tone: "success",
+    action: { label: "Undo", run: () => void app.update(courseId, { plan: before }).catch((e) => toast(errorMessage(e), { tone: "error" })) },
+  });
+}
+
+/** Every other session, to check a moved one against. */
+function otherSessions(app: App, courseId: number, plan: StudyPlan, index: number): OtherPlan[] {
+  return app.courses.filter((c) => c.plan).map((c) => ({ name: c.name, plan: c.id === courseId ? { ...plan, sessions: plan.sessions.filter((_, i) => i !== index) } : c.plan! }));
+}
+
+/** "Move to tomorrow" on a reminder: no questions, same time, with Undo. */
+export async function moveToTomorrow(app: App, course: Course, s: PlanSession): Promise<void> {
+  const plan = course.plan;
+  const index = plan?.sessions.indexOf(s) ?? -1;
+  if (!plan || index < 0 || timerRunning(course, plan, s)) return;
+  const date = addDays(todayISO(), 1);
+  const time = sessionTime(plan, s);
+  const clash = countConflicts([{ date, minutes: s.minutes, module: s.module }], time, otherSessions(app, course.id, plan, index));
+  const note = clash.count ? ". It overlaps another session." : isDayOff(plan.days_off, date) ? ". That day is in your time off." : "";
+  try {
+    await saveMove(app, course.id, plan, index, date, time, note);
+  } catch (error) {
+    toast(errorMessage(error), { tone: "error" });
+  }
+}
+
 export function createMoveDialog(app: App) {
   let course: Course | null = null;
   let session: PlanSession | null = null;
@@ -149,9 +186,7 @@ export function createMoveDialog(app: App) {
       return;
     }
     const moved: PlanSession = { date: dateInput.value, minutes: session.minutes, module: session.module };
-    const others: OtherPlan[] = app.courses
-      .filter((c) => c.plan)
-      .map((c) => ({ name: c.name, plan: c.id === now.course.id ? { ...plan, sessions: plan.sessions.filter((_, i) => i !== index) } : c.plan! }));
+    const others = otherSessions(app, now.course.id, plan, index);
     const clash = countConflicts([moved], timeInput.value, others);
     const free = clash.count ? suggestFreeTime([moved], timeInput.value, others) : null;
     setChildren(
@@ -199,12 +234,8 @@ export function createMoveDialog(app: App) {
     save.disabled = true;
     save.classList.add("loading");
     try {
-      await app.update(now.course.id, { plan: moveSession(before, now.index, date, time) });
+      await saveMove(app, now.course.id, before, now.index, date, time);
       dialog.close();
-      toast(`Session moved to ${formatDay(date)} at ${formatTime(time)}`, {
-        tone: "success",
-        action: { label: "Undo", run: () => void app.update(now.course.id, { plan: before }).catch((e) => toast(errorMessage(e), { tone: "error" })) },
-      });
     } catch (error) {
       toast(errorMessage(error), { tone: "error" });
     } finally {
@@ -216,13 +247,7 @@ export function createMoveDialog(app: App) {
 
   function open(target: Course, s: PlanSession) {
     const plan = target.plan;
-    if (!plan || !isOpen(plan, s)) return;
-    // The timer finds its session by day, so it can't be moved away under it
-    const focus = loadFocus();
-    if (focus && focus.courseId === target.id && plan.sessions[findSession(plan, focus)] === s) {
-      toast("The focus timer is running for this session. Finish or discard it first.", { tone: "error" });
-      return;
-    }
+    if (!plan || !isOpen(plan, s) || timerRunning(target, plan, s)) return;
     course = target;
     session = s;
     busy = false;

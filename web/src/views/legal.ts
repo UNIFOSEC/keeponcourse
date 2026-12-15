@@ -48,6 +48,7 @@ export function createPrivacy(_ctx: Ctx): View {
         "Your courses and study plans (names, descriptions, dates, statuses, modules, scheduled sessions and time off).",
         "If you turn on calendar sync: a private calendar link and your time zone.",
         "If you turn on the weekly check-in email: that setting, your time zone, and when it was last sent.",
+        "If you turn on session reminders: for each device, the address and keys its browser's notification service gives us to reach it, how early you want to be reminded, and your time zone. We also note which reminders were sent, for two days, so you don't get one twice.",
         "Feedback you send, and any replies to it.",
         "If you invite study partners: the name you gave each partner, the name they see you as, their private links, when each link was last opened, and the cheers they send.",
         "Daily counts of your Coach messages and of the AI tokens they used, so the daily allowance works and we know what Coach costs to run.",
@@ -78,6 +79,13 @@ export function createPrivacy(_ctx: Ctx): View {
       "Weekly check-in email",
       p(
         "It's off unless you turn it on in your account. Every Monday morning (in your time zone) it lists your study sessions for the week, any sessions to catch up on, and when each plan finishes. Every email has a one-click unsubscribe link, and you can turn it off in your account at any time.",
+      ),
+    ),
+
+    section(
+      "Session reminders",
+      p(
+        "They're off unless you turn them on, separately on each device. Before a study session, we send that device a notification with the course name, the module and the time. It travels through your browser's notification service (run by Google, Apple, Mozilla or Microsoft, depending on your browser), encrypted so that only your device can read it. Anyone who can see your screen can see the notification. Turning reminders off, or signing out, removes the device. If your browser stops accepting notifications, we remove it the next time one can't be delivered.",
       ),
     ),
 
@@ -123,9 +131,10 @@ export function createPrivacy(_ctx: Ctx): View {
         "Supabase stores accounts and synced data.",
         "Resend delivers our emails (sign-in links and codes, and the weekly check-in if you turn it on).",
         "Anthropic provides the Claude AI model behind Coach.",
+        "Your browser's notification service (Google, Apple, Mozilla or Microsoft) delivers session reminders, if you turn them on.",
       ),
       p(
-        "Like any website or online service, these providers process technical information such as IP addresses to deliver and secure their service. We don't use cookies; the app uses your browser's storage only for your theme, demo data, sign-in session, and the email address you last asked for a sign-in email (so you don't have to type it again). The font is self-hosted, so no third-party font requests are made.",
+        "Like any website or online service, these providers process technical information such as IP addresses to deliver and secure their service. We don't use cookies; the app uses your browser's storage only for your theme, demo data, sign-in session, whether session reminders are on, and the email address you last asked for a sign-in email (so you don't have to type it again). The font is self-hosted, so no third-party font requests are made.",
       ),
     ),
 
@@ -134,7 +143,7 @@ export function createPrivacy(_ctx: Ctx): View {
       list(
         "Use KeepOnCourse without an account; everything then stays in your browser.",
         "Export all of your data as a file from your account at any time.",
-        "Delete your account at any time. This permanently removes your account, courses, study plans, calendar link and usage counts.",
+        "Delete your account at any time. This permanently removes your account, courses, study plans, calendar link, reminder devices and usage counts.",
       ),
     ),
 

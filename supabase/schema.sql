@@ -328,6 +328,7 @@ begin
     -- Study partners (tables further down; plpgsql looks them up when it runs)
     'partner_accounts', (select count(distinct i.user_id) from public.partner_invites i),
     'cheers_7d', (select count(*) from public.partner_cheers c where c.created_at > now() - interval '7 days'),
+    'reminder_accounts', (select count(distinct d.user_id) from public.push_devices d),
     'coach_daily', (
       select jsonb_agg(jsonb_build_object(
                'day', c.day, 'messages', c.messages, 'people', c.people, 'limit_hits', c.limit_hits,
@@ -812,3 +813,188 @@ grant execute on function public.my_cheers() to authenticated;
 grant execute on function public.mark_cheers_seen() to authenticated;
 grant execute on function public.partner_view(text) to anon, authenticated;
 grant execute on function public.send_cheer(text, text) to anon, authenticated;
+
+-- ------------------------------------------------------ session reminders
+
+-- Browsers and phones that get a notification before each study session.
+-- endpoint and the two keys come from the browser's push service; the
+-- endpoint is secret, so it's never returned to anyone but its owner and the
+-- reminder job. Nobody can read or write these tables directly.
+create table if not exists public.push_devices (
+  id           bigint generated always as identity primary key,
+  user_id      uuid not null references auth.users (id) on delete cascade,
+  endpoint     text not null unique check (octet_length(endpoint) between 20 and 1000),
+  p256dh       text not null check (p256dh ~ '^[A-Za-z0-9_-]{87}$'),
+  auth_secret  text not null check (auth_secret ~ '^[A-Za-z0-9_-]{22}$'),
+  lead_minutes integer not null default 10 check (lead_minutes in (0, 10, 30, 60)),
+  timezone     text not null default 'UTC',
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+create index if not exists push_devices_user_idx on public.push_devices (user_id);
+alter table public.push_devices enable row level security;
+revoke all on public.push_devices from anon, authenticated;
+
+-- Reminders already sent, so each goes out once per device (kept 2 days)
+create table if not exists public.push_sent (
+  device_id   bigint not null references public.push_devices (id) on delete cascade,
+  session_key text not null,
+  sent_at     timestamptz not null default now(),
+  primary key (device_id, session_key)
+);
+alter table public.push_sent enable row level security;
+revoke all on public.push_sent from anon, authenticated;
+
+-- Turns reminders on for the caller's browser, or updates them. At most 10
+-- devices per account: the ones used longest ago make room.
+create or replace function public.save_push_device(push_endpoint text, push_p256dh text, push_auth text, lead integer default 10, tz text default null)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  zone text := 'UTC';
+begin
+  if auth.uid() is null then
+    raise exception 'Not signed in.' using errcode = 'insufficient_privilege';
+  end if;
+  -- Only the push services browsers use, so the job can't be pointed anywhere else
+  if push_endpoint is null or push_endpoint !~ '^https://([a-z0-9-]+\.)*(push\.apple\.com|googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)/' then
+    raise exception 'This browser''s notification service isn''t supported.' using errcode = 'check_violation';
+  end if;
+  if tz is not null and exists (select 1 from pg_catalog.pg_timezone_names where name = tz) then
+    zone := tz;
+  end if;
+  insert into public.push_devices as d (user_id, endpoint, p256dh, auth_secret, lead_minutes, timezone)
+  values (auth.uid(), push_endpoint, push_p256dh, push_auth, coalesce(lead, 10), zone)
+  on conflict (endpoint) do update set
+    user_id = excluded.user_id, p256dh = excluded.p256dh, auth_secret = excluded.auth_secret,
+    lead_minutes = excluded.lead_minutes, timezone = excluded.timezone, updated_at = now();
+  delete from public.push_devices
+   where user_id = auth.uid()
+     and id not in (select p.id from public.push_devices p where p.user_id = auth.uid() order by p.updated_at desc, p.id desc limit 10);
+end $$;
+
+-- The caller's reminder setting for one browser, or null when it's off there
+create or replace function public.my_push_device(push_endpoint text)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('lead_minutes', d.lead_minutes, 'timezone', d.timezone, 'p256dh', d.p256dh, 'auth', d.auth_secret)
+    from public.push_devices d
+   where d.user_id = auth.uid() and d.endpoint = push_endpoint;
+$$;
+
+create or replace function public.delete_push_device(push_endpoint text)
+returns void language sql security definer set search_path = '' as $$
+  delete from public.push_devices where user_id = auth.uid() and endpoint = push_endpoint;
+$$;
+
+revoke all on function public.save_push_device(text, text, text, integer, text) from public, anon;
+revoke all on function public.my_push_device(text) from public, anon;
+revoke all on function public.delete_push_device(text) from public, anon;
+grant execute on function public.save_push_device(text, text, text, integer, text) to authenticated;
+grant execute on function public.my_push_device(text) to authenticated;
+grant execute on function public.delete_push_device(text) to authenticated;
+
+-- Sessions of one plan that start in a time window and are still to do. A
+-- session's time is its own, else its weekday's, else the plan's (the same
+-- rule as sessionTime() in the app). Plans are written by users, so anything
+-- malformed is skipped: one bad plan must never stop everyone's reminders.
+create or replace function private.sessions_starting(plan jsonb, tz text, from_at timestamptz, to_at timestamptz)
+returns table (starts_at timestamptz, day text, start_time text, module integer, title text, minutes integer)
+language plpgsql stable set search_path = '' as $$
+declare
+  time_format constant text := '^([01]\d|2[0-3]):[0-5]\d$';
+  first_day constant text := to_char(from_at at time zone tz, 'YYYY-MM-DD');
+  last_day  constant text := to_char(to_at at time zone tz, 'YYYY-MM-DD');
+  s jsonb;
+  m jsonb;
+begin
+  if jsonb_typeof(plan -> 'sessions') is distinct from 'array' or jsonb_typeof(plan -> 'modules') is distinct from 'array' then
+    return;
+  end if;
+  for s in select e.value from jsonb_array_elements(plan -> 'sessions') e loop
+    begin
+      day := s ->> 'date';
+      continue when day is null or day !~ '^\d{4}-\d{2}-\d{2}$' or day < first_day or day > last_day;
+      continue when coalesce(s ->> 'status', '') in ('done', 'skipped');
+      continue when coalesce(s ->> 'module', '') !~ '^\d{1,2}$';
+      module := (s ->> 'module')::integer;
+      m := plan -> 'modules' -> module;
+      continue when m is null or coalesce(m ->> 'done', '') = 'true';
+      start_time := s ->> 'time';
+      if start_time is null or start_time !~ time_format then
+        start_time := plan -> 'day_times' ->> extract(dow from day::date)::integer::text;
+      end if;
+      if start_time is null or start_time !~ time_format then
+        start_time := plan ->> 'start_time';
+      end if;
+      if start_time is null or start_time !~ time_format then
+        start_time := '19:00';
+      end if;
+      starts_at := (day || ' ' || start_time)::timestamp at time zone tz;
+      continue when starts_at < from_at or starts_at > to_at;
+      title := left(coalesce(m ->> 'title', 'Study session'), 80);
+      minutes := case when s ->> 'minutes' ~ '^\d{2,3}$' then least(240, greatest(15, (s ->> 'minutes')::integer)) else 60 end;
+      return next;
+    exception when others then
+      null; -- skip this session
+    end;
+  end loop;
+end $$;
+revoke all on function private.sessions_starting(jsonb, text, timestamptz, timestamptz) from public, anon, authenticated;
+
+-- The reminder job (a cron trigger in the Coach Worker, every 5 minutes, with
+-- the same job key as the weekly email): claims the reminders due now and
+-- returns them with where to send each. Claimed ones aren't returned again.
+create or replace function public.claim_reminders(job_key text, max_rows integer default 40)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  result jsonb;
+begin
+  perform private.check_job_key(job_key);
+  delete from public.push_sent where sent_at < now() - interval '2 days';
+  with due as (
+    select d.id as device_id, d.endpoint, d.p256dh, d.auth_secret, c.id as course_id, c.name as course_name,
+           s.starts_at, s.day, s.start_time, s.module, s.title, s.minutes,
+           c.id || ':' || s.day || ':' || s.start_time || ':' || s.module as session_key
+      from public.push_devices d
+      join public.courses c on c.user_id = d.user_id and c.plan is not null and c.status <> 'Completed'
+      -- "When it starts" may go out a few minutes late, never early
+      cross join lateral private.sessions_starting(c.plan, d.timezone,
+        case when d.lead_minutes = 0 then now() - interval '6 minutes' else now() end,
+        now() + make_interval(mins => d.lead_minutes)) s
+     where not exists (select 1 from public.push_sent p
+                        where p.device_id = d.id and p.session_key = c.id || ':' || s.day || ':' || s.start_time || ':' || s.module)
+     order by s.starts_at, d.id
+     limit greatest(1, least(coalesce(max_rows, 40), 100))
+  ), claimed as (
+    insert into public.push_sent (device_id, session_key)
+    select distinct due.device_id, due.session_key from due
+    on conflict do nothing
+    returning device_id, session_key
+  )
+  select jsonb_agg(jsonb_build_object(
+           'device_id', due.device_id, 'session_key', due.session_key,
+           'endpoint', due.endpoint, 'p256dh', due.p256dh, 'auth', due.auth_secret,
+           'starts_at', due.starts_at, 'course_id', due.course_id, 'course', left(due.course_name, 100),
+           'title', due.title, 'module', due.module, 'date', due.day, 'time', due.start_time, 'minutes', due.minutes))
+    into result
+    from (select distinct on (d2.device_id, d2.session_key) d2.* from due d2) due
+    join claimed on claimed.device_id = due.device_id and claimed.session_key = due.session_key;
+  return coalesce(result, '[]'::jsonb);
+end $$;
+
+-- After sending: forgets devices whose subscription has ended, and releases
+-- reminders that couldn't be delivered, so the next run tries again.
+-- retry is a list of {"device_id", "session_key"}.
+create or replace function public.finish_reminders(job_key text, gone bigint[] default '{}', retry jsonb default '[]')
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.check_job_key(job_key);
+  delete from public.push_devices where id = any(gone);
+  delete from public.push_sent p
+   using jsonb_array_elements(retry) r
+   where p.device_id = (r ->> 'device_id')::bigint and p.session_key = r ->> 'session_key';
+end $$;
+
+revoke all on function public.claim_reminders(text, integer) from public;
+revoke all on function public.finish_reminders(text, bigint[], jsonb) from public;
+grant execute on function public.claim_reminders(text, integer) to anon;
+grant execute on function public.finish_reminders(text, bigint[], jsonb) to anon;

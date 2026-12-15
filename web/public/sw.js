@@ -11,11 +11,16 @@
  * - Everything else (Coach, accounts, other sites), sw.js and version.json:
  *   not touched, straight to the network.
  *
+ * It also shows session reminders (push messages from coach/src/reminders.ts)
+ * and opens the app when one is tapped.
+ *
  * Bump VERSION only when this file's caching rules change.
  */
 const VERSION = "v1";
 const SHELL = `koc-shell-${VERSION}`;
 const ASSETS = `koc-assets-${VERSION}`;
+// Where a tapped reminder leaves its note for the app (src/ui/reminderActions.ts)
+const REMINDER_ACTION = "koc-reminder-action";
 const MAX_ASSETS = 80;
 const scope = new URL(self.registration.scope);
 const SHELL_URL = new URL("./", scope).href;
@@ -42,7 +47,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
-      const keep = new Set([SHELL, ASSETS]);
+      const keep = new Set([SHELL, ASSETS, REMINDER_ACTION]);
       for (const name of await caches.keys()) if (name.startsWith("koc-") && !keep.has(name)) await caches.delete(name);
       await self.clients.claim();
     })(),
@@ -104,4 +109,68 @@ async function staleWhileRevalidate(request) {
     })
     .catch(() => cached ?? Response.error());
   return cached ?? refresh;
+}
+
+// ------------------------------------------------------ session reminders
+
+self.addEventListener("push", (event) => {
+  event.waitUntil(showReminder(event.data));
+});
+
+async function showReminder(data) {
+  let message = {};
+  try {
+    message = data.json();
+  } catch {
+    // Still show something: browsers withdraw permission from sites that get a message and show nothing
+  }
+  const look = { icon: new URL("icon-192.png", scope).href, badge: new URL("badge-96.png", scope).href };
+  if (message.type !== "session") {
+    const test = message.type === "test";
+    return self.registration.showNotification(test ? "Reminders are working" : "Time to study", {
+      ...look,
+      body: test ? "You'll get one like this before each study session." : "You have a study session coming up.",
+      tag: test ? "koc-test" : "koc-session",
+    });
+  }
+  const { course_id, course, title, module, date, time, minutes } = message;
+  const [year, month, day] = String(date).split("-").map(Number);
+  const [hour, minute] = String(time).split(":").map(Number);
+  const start = new Date(year, month - 1, day, hour, minute);
+  const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(start);
+  return self.registration.showNotification(title, {
+    ...look,
+    body: `${course} \u00b7 ${start > new Date() ? "starts" : "started"} at ${clock} \u00b7 ${minutes} min`,
+    // The same session never shows twice on one device
+    tag: `koc-${course_id}-${date}-${time}-${module}`,
+    timestamp: start.getTime(),
+    data: { course_id, module, date, time },
+    actions: [
+      { action: "start", title: "Start" },
+      { action: "tomorrow", title: "Move to tomorrow" },
+    ],
+  });
+}
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(openFromReminder(event.action, event.notification.data));
+});
+
+async function openFromReminder(action, session) {
+  if (session) {
+    // Changing a plan needs the signed-in app, so leave it a note of what was tapped
+    const note = { ...session, action: action === "start" || action === "tomorrow" ? action : "open", at: Date.now() };
+    const cache = await caches.open(REMINDER_ACTION);
+    await cache.put(new URL("reminder-action", scope).href, new Response(JSON.stringify(note), { headers: { "Content-Type": "application/json" } }));
+  }
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  // Not a study partner's page (#/p/...): that shows someone else's progress
+  const open = windows.find((client) => client.url.startsWith(scope.href) && !client.url.includes("#/p/"));
+  if (open) {
+    await open.focus().catch(() => {});
+    if (session) open.postMessage({ type: "koc-reminder" });
+    return;
+  }
+  await self.clients.openWindow(new URL("./#/", scope).href);
 }

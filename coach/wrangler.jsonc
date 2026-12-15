@@ -7,7 +7,8 @@
   "observability": { "enabled": true },
   // 00:15 UTC daily: store yesterday's anonymous Coach totals (src/stats.ts).
   // Hourly at :05: send weekly check-in emails to users whose Monday morning it is (src/digest.ts).
-  "triggers": { "crons": ["15 0 * * *", "5 * * * *"] },
+  // Every 5 minutes: notify people whose study session is about to start (src/reminders.ts).
+  "triggers": { "crons": ["15 0 * * *", "5 * * * *", "*/5 * * * *"] },
   "vars": {
     // Origins allowed to call Coach. Add your GitHub Pages origin before deploying.
     "ALLOWED_ORIGINS": "https://keeponcourse.com,https://www.keeponcourse.com,https://unifosec.github.io,http://localhost:5173,http://localhost:4173",

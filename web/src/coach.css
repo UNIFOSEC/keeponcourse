@@ -736,3 +736,29 @@
 .link-btn:hover {
   text-decoration: underline;
 }
+
+.reminder-settings {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+}
+.reminder-settings[hidden] {
+  display: none;
+}
+.reminder-settings .btn {
+  justify-self: start;
+}
+.reminder-when {
+  display: grid;
+  gap: 6px;
+  padding-left: 37px;
+}
+.cal-side .reminder-settings {
+  background: var(--surface);
+}
+.due-session {
+  display: grid;
+  gap: 10px;
+}

@@ -1,6 +1,7 @@
 import { errorMessage, type App } from "../app";
 import type { PartnersState } from "./partnerDialog";
 import type { CoachSession } from "../coach/session";
+import type { Reminders } from "../reminders";
 import { dueInfo } from "../dates";
 import { STATUS_KEY, type Course, type Status } from "../types";
 import { cx, h, type Child } from "./dom";
@@ -23,6 +24,8 @@ export interface Ctx {
   /** Study partners (signed-in users): the dialog, and who progress is shared with. */
   openPartners?(): void;
   partners?: PartnersState;
+  /** Session reminders in this browser (signed-in users). */
+  reminders?: Reminders;
 }
 
 export interface View {
