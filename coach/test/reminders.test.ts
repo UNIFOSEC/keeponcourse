@@ -104,6 +104,7 @@ describe("runReminders", () => {
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       calls.push({ url, init });
       if (url.endsWith("/rpc/claim_reminders")) return Response.json(due);
+      if (url.endsWith("/rpc/claim_reminder_emails")) return Response.json([]);
       if (url.endsWith("/rpc/finish_reminders")) return new Response(null, { status: 204 });
       const status = statusOf(url);
       if (status === 0) throw new TypeError("network");
@@ -152,7 +153,8 @@ describe("runReminders", () => {
     const ctx = { waitUntil: (p: Promise<unknown>) => waits.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
     await worker.scheduled({ cron: "*/5 * * * *" } as ScheduledController, env({ RESEND_API_KEY: "re_test" }), ctx);
     await Promise.all(waits);
-    expect(calls.map((c) => c.url.split("/").at(-1))).toEqual(["claim_reminders"]);
+    expect(calls.map((c) => c.url.split("/").at(-1))).toEqual(expect.arrayContaining(["claim_reminders", "claim_reminder_emails"]));
+    expect(calls.some((c) => c.url.endsWith("weekly_digest_due"))).toBe(false);
   });
 });
 

@@ -328,7 +328,8 @@ begin
     -- Study partners (tables further down; plpgsql looks them up when it runs)
     'partner_accounts', (select count(distinct i.user_id) from public.partner_invites i),
     'cheers_7d', (select count(*) from public.partner_cheers c where c.created_at > now() - interval '7 days'),
-    'reminder_accounts', (select count(distinct d.user_id) from public.push_devices d),
+    'reminder_accounts', (select count(*) from (select user_id from public.push_devices union select user_id from public.reminder_emails) r),
+    'reminder_emails_24h', (select count(*) from public.reminder_emails_sent e where e.sent_at > now() - interval '24 hours'),
     'coach_daily', (
       select jsonb_agg(jsonb_build_object(
                'day', c.day, 'messages', c.messages, 'people', c.people, 'limit_hits', c.limit_hits,
@@ -998,3 +999,143 @@ revoke all on function public.claim_reminders(text, integer) from public;
 revoke all on function public.finish_reminders(text, bigint[], jsonb) from public;
 grant execute on function public.claim_reminders(text, integer) to anon;
 grant execute on function public.finish_reminders(text, bigint[], jsonb) to anon;
+
+-- -------------------------------------------------- session reminder emails
+
+-- Reminders by email, for people whose browser can't show notifications.
+-- Opt-in, one setting per account (a row means on). Nobody can read or write
+-- these tables directly.
+create table if not exists public.reminder_emails (
+  user_id           uuid primary key references auth.users (id) on delete cascade,
+  lead_minutes      integer not null default 10 check (lead_minutes in (0, 10, 30, 60)),
+  timezone          text not null default 'UTC',
+  unsubscribe_token text not null unique check (unsubscribe_token ~ '^[0-9a-f]{64}$'),
+  updated_at        timestamptz not null default now()
+);
+alter table public.reminder_emails enable row level security;
+revoke all on public.reminder_emails from anon, authenticated;
+
+-- Emails already sent, so each goes out once, and to keep within the daily
+-- limit (kept 2 days)
+create table if not exists public.reminder_emails_sent (
+  user_id     uuid not null references auth.users (id) on delete cascade,
+  session_key text not null,
+  sent_at     timestamptz not null default now(),
+  primary key (user_id, session_key)
+);
+create index if not exists reminder_emails_sent_at_idx on public.reminder_emails_sent (sent_at);
+alter table public.reminder_emails_sent enable row level security;
+revoke all on public.reminder_emails_sent from anon, authenticated;
+
+-- The caller's setting, or null when it's off
+create or replace function public.my_reminder_email()
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('email', u.email, 'lead_minutes', r.lead_minutes, 'timezone', r.timezone, 'unsubscribe_token', r.unsubscribe_token)
+    from public.reminder_emails r
+    join auth.users u on u.id = r.user_id
+   where r.user_id = auth.uid();
+$$;
+
+create or replace function public.set_reminder_email(enabled boolean, lead integer default 10, tz text default null)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  zone text := 'UTC';
+begin
+  if auth.uid() is null then
+    raise exception 'Not signed in.' using errcode = 'insufficient_privilege';
+  end if;
+  if enabled is not true then
+    delete from public.reminder_emails where user_id = auth.uid();
+    return;
+  end if;
+  if tz is not null and exists (select 1 from pg_catalog.pg_timezone_names where name = tz) then
+    zone := tz;
+  end if;
+  insert into public.reminder_emails (user_id, lead_minutes, timezone, unsubscribe_token)
+  values (auth.uid(), coalesce(lead, 10), zone, replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''))
+  on conflict (user_id) do update set
+    lead_minutes = excluded.lead_minutes, timezone = excluded.timezone, updated_at = now();
+end $$;
+
+-- One-click unsubscribe from an email link: the token is the credential
+create or replace function public.unsubscribe_reminders(token text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if token is null or token !~ '^[0-9a-f]{64}$' then
+    return false;
+  end if;
+  delete from public.reminder_emails where unsubscribe_token = token;
+  return found;
+end $$;
+
+revoke all on function public.my_reminder_email() from public, anon;
+revoke all on function public.set_reminder_email(boolean, integer, text) from public, anon;
+revoke all on function public.unsubscribe_reminders(text) from public;
+grant execute on function public.my_reminder_email() to authenticated;
+grant execute on function public.set_reminder_email(boolean, integer, text) to authenticated;
+grant execute on function public.unsubscribe_reminders(text) to anon, authenticated;
+
+-- Like claim_reminders, for email. daily_cap limits emails across everyone in
+-- any 24 hours, and each person gets at most 6, so reminders can't use up the
+-- email allowance that sign-in codes depend on.
+create or replace function public.claim_reminder_emails(job_key text, daily_cap integer default 50)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  per_person constant integer := 6;
+  room integer;
+  result jsonb;
+begin
+  perform private.check_job_key(job_key);
+  delete from public.reminder_emails_sent where sent_at < now() - interval '2 days';
+  select greatest(0, least(coalesce(daily_cap, 50), 1000) - count(*)) into room
+    from public.reminder_emails_sent where sent_at > now() - interval '24 hours';
+  with due as (
+    select distinct on (d.user_id, d.session_key) d.* from (
+      select r.user_id, u.email, r.unsubscribe_token, c.id as course_id, c.name as course_name,
+             s.starts_at, s.day, s.start_time, s.title, s.minutes,
+             c.id || ':' || s.day || ':' || s.start_time || ':' || s.module as session_key
+        from public.reminder_emails r
+        join auth.users u on u.id = r.user_id and u.email is not null
+        join public.courses c on c.user_id = r.user_id and c.plan is not null and c.status <> 'Completed'
+        cross join lateral private.sessions_starting(c.plan, r.timezone,
+          case when r.lead_minutes = 0 then now() - interval '6 minutes' else now() end,
+          now() + make_interval(mins => r.lead_minutes)) s) d
+     where not exists (select 1 from public.reminder_emails_sent p where p.user_id = d.user_id and p.session_key = d.session_key)
+  ), ranked as (
+    select due.*,
+           row_number() over (partition by due.user_id order by due.starts_at, due.session_key)
+             + (select count(*) from public.reminder_emails_sent p where p.user_id = due.user_id and p.sent_at > now() - interval '24 hours') as nth
+      from due
+  ), chosen as (
+    select * from ranked where nth <= per_person order by starts_at, user_id limit least(room, 100)
+  ), claimed as (
+    insert into public.reminder_emails_sent (user_id, session_key)
+    select chosen.user_id, chosen.session_key from chosen
+    on conflict do nothing
+    returning user_id, session_key
+  )
+  select jsonb_agg(jsonb_build_object(
+           'user_id', chosen.user_id, 'session_key', chosen.session_key,
+           'email', chosen.email, 'unsubscribe_token', chosen.unsubscribe_token,
+           'course', left(chosen.course_name, 100), 'title', chosen.title,
+           'date', chosen.day, 'time', chosen.start_time, 'minutes', chosen.minutes, 'starts_at', chosen.starts_at))
+    into result
+    from chosen join claimed on claimed.user_id = chosen.user_id and claimed.session_key = chosen.session_key;
+  return coalesce(result, '[]'::jsonb);
+end $$;
+
+-- Releases emails that couldn't be sent, so the next run tries again.
+-- retry is a list of {"user_id", "session_key"}.
+create or replace function public.release_reminder_emails(job_key text, retry jsonb)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.check_job_key(job_key);
+  delete from public.reminder_emails_sent p
+   using jsonb_array_elements(retry) r
+   where p.user_id = (r ->> 'user_id')::uuid and p.session_key = r ->> 'session_key';
+end $$;
+
+revoke all on function public.claim_reminder_emails(text, integer) from public;
+revoke all on function public.release_reminder_emails(text, jsonb) from public;
+grant execute on function public.claim_reminder_emails(text, integer) to anon;
+grant execute on function public.release_reminder_emails(text, jsonb) to anon;

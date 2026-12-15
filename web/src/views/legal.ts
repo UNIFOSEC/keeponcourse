@@ -44,11 +44,12 @@ export function createPrivacy(_ctx: Ctx): View {
       "If you create an account",
       p("We store:"),
       list(
-        "Your email address, used only to send you sign-in links and codes. There's no password.",
+        "Your email address, used only to send you sign-in links and codes, and any emails you turn on. There's no password.",
         "Your courses and study plans (names, descriptions, dates, statuses, modules, scheduled sessions and time off).",
         "If you turn on calendar sync: a private calendar link and your time zone.",
         "If you turn on the weekly check-in email: that setting, your time zone, and when it was last sent.",
         "If you turn on session reminders: for each device, the address and keys its browser's notification service gives us to reach it, how early you want to be reminded, and your time zone. We also note which reminders were sent, for two days, so you don't get one twice.",
+        "If you get session reminders by email: that setting, how early you want them, your time zone, and, for two days, which ones were sent.",
         "Feedback you send, and any replies to it.",
         "If you invite study partners: the name you gave each partner, the name they see you as, their private links, when each link was last opened, and the cheers they send.",
         "Daily counts of your Coach messages and of the AI tokens they used, so the daily allowance works and we know what Coach costs to run.",
@@ -86,6 +87,9 @@ export function createPrivacy(_ctx: Ctx): View {
       "Session reminders",
       p(
         "They're off unless you turn them on, separately on each device. Before a study session, we send that device a notification with the course name, the module and the time. It travels through your browser's notification service (run by Google, Apple, Mozilla or Microsoft, depending on your browser), encrypted so that only your device can read it. Anyone who can see your screen can see the notification. Turning reminders off, or signing out, removes the device. If your browser stops accepting notifications, we remove it the next time one can't be delivered.",
+      ),
+      p(
+        "If your browser can't show notifications, or you prefer it, reminders come by email instead, with the same details, through Resend, our email provider. Every email has a one-click link to stop them, and you can turn them off in your account.",
       ),
     ),
 
@@ -129,7 +133,7 @@ export function createPrivacy(_ctx: Ctx): View {
       list(
         "Cloudflare hosts the website and runs our Coach and calendar server.",
         "Supabase stores accounts and synced data.",
-        "Resend delivers our emails (sign-in links and codes, and the weekly check-in if you turn it on).",
+        "Resend delivers our emails (sign-in links and codes, and the weekly check-in and session reminders if you turn them on).",
         "Anthropic provides the Claude AI model behind Coach.",
         "Your browser's notification service (Google, Apple, Mozilla or Microsoft) delivers session reminders, if you turn them on.",
       ),

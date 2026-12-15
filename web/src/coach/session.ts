@@ -189,14 +189,22 @@ export class CoachSession {
     return body.to ?? "";
   }
 
-  /** The key browsers subscribe to session reminders with, or null when reminders aren't set up. */
-  async pushKey(): Promise<string | null> {
+  /** The key browsers subscribe to session reminders with, and whether they can go by email; null when they aren't set up. */
+  async pushKey(): Promise<{ key: string; email: boolean } | null> {
     if (!this.configured) return null;
     const response = await fetch(`${COACH_URL}/push/key`);
     if (response.status === 503 || response.status === 404) return null;
-    const body = (await response.json().catch(() => null)) as { key?: unknown } | null;
+    const body = (await response.json().catch(() => null)) as { key?: unknown; email?: unknown } | null;
     if (!response.ok || typeof body?.key !== "string") throw new CoachError("Couldn't load your reminder settings.");
-    return body.key;
+    return { key: body.key, email: body.email === true };
+  }
+
+  /** Emails the signed-in user a sample reminder. Returns the address it went to. */
+  async sendTestReminderEmail(): Promise<string> {
+    const response = await this.fetchWithAuth("/reminders/email-test", { method: "POST" });
+    const body = (await response.json().catch(() => null)) as { ok?: boolean; to?: string; error?: string; code?: string } | null;
+    if (!response.ok || !body?.ok) throw new CoachError(body?.error ?? `Couldn't send the test (HTTP ${response.status}).`, body?.code);
+    return body.to ?? "";
   }
 
   /** Sends this browser a test notification. */

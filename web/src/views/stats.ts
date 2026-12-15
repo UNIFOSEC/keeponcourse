@@ -46,6 +46,7 @@ export interface Stats {
     checkin_accounts_7d?: number;
     partner_accounts?: number;
     reminder_accounts?: number;
+    reminder_emails_24h?: number;
     cheers_7d?: number;
     coach_daily: CoachDay[];
   };
@@ -207,7 +208,7 @@ export function dashboard(stats: Stats): Child[] {
           "Study sessions marked done: people actually following their plans.",
         ),
         signal("Weekly check-in email", a.weekly_email_subscribers === undefined ? "-" : `${num(a.weekly_email_subscribers)} subscribed`, "Accounts that turned on the Monday email."),
-        signal("Session reminders", a.reminder_accounts === undefined ? "-" : `${num(a.reminder_accounts)} account${a.reminder_accounts === 1 ? "" : "s"}`, "Accounts with notifications on for at least one device."),
+        signal("Session reminders", a.reminder_accounts === undefined ? "-" : `${num(a.reminder_accounts)} account${a.reminder_accounts === 1 ? "" : "s"} · ${num(a.reminder_emails_24h ?? 0)} emails in 24 hours`, "Accounts with reminders on, by notification or email. Reminder emails stop at 50 in 24 hours, to leave room for sign-in emails."),
         signal(
           "Study partners",
           a.partner_accounts === undefined ? "-" : `${num(a.partner_accounts)} account${a.partner_accounts === 1 ? "" : "s"} sharing · ${num(a.cheers_7d ?? 0)} cheer${a.cheers_7d === 1 ? "" : "s"} in 7 days`,

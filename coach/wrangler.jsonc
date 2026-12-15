@@ -25,6 +25,9 @@
     "APP_URL": "https://keeponcourse.com",
     "PUBLIC_URL": "https://codecrafthub-coach.adatt.workers.dev",
     "DIGEST_FROM": "KeepOnCourse <hello@keeponcourse.com>",
+    // Session reminders by email (src/reminderEmail.ts): most in any 24 hours, across
+    // everyone. Resend's free plan allows 100 a day, and sign-in emails need the rest.
+    "REMINDER_EMAILS_DAILY": "50",
 
     // Daily Coach allowances (reset at midnight UTC)
     "USER_DAILY_LIMIT": "60",

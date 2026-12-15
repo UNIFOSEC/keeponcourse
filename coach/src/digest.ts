@@ -249,7 +249,7 @@ interface Outgoing extends DigestEmail {
 }
 
 /** Sends up to 100 emails in one Resend batch. Throws on failure. */
-async function sendBatch(env: DigestEnv, emails: Outgoing[], idempotencyKey: string): Promise<void> {
+export async function sendBatch(env: DigestEnv, emails: Outgoing[], idempotencyKey: string): Promise<void> {
   const response = await fetch("https://api.resend.com/emails/batch", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
@@ -368,9 +368,28 @@ export async function handleDigestTest(request: Request, env: DigestEnv, cors: R
   return json({ ok: true, to: user.email }, 200, cors);
 }
 
-export function matchUnsubscribePath(pathname: string): string | null {
-  return /^\/unsubscribe\/([0-9a-f]{64})$/.exec(pathname)?.[1] ?? null;
+/** /unsubscribe/<token> for the weekly email, /unsubscribe/reminders/<token> for session reminders */
+export function matchUnsubscribePath(pathname: string): { kind: "weekly" | "reminders"; token: string } | null {
+  const match = /^\/unsubscribe\/(reminders\/)?([0-9a-f]{64})$/.exec(pathname);
+  return match && { kind: match[1] ? "reminders" : "weekly", token: match[2] };
 }
+
+const UNSUBSCRIBE = {
+  weekly: {
+    rpc: "unsubscribe_weekly",
+    question: "Unsubscribe from the weekly check-in?",
+    what: "You'll stop getting the Monday email with your study week.",
+    done: "You won't get the weekly check-in email anymore.",
+    name: "the weekly check-in",
+  },
+  reminders: {
+    rpc: "unsubscribe_reminders",
+    question: "Stop session reminder emails?",
+    what: "You'll stop getting an email before each study session.",
+    done: "You won't get session reminder emails anymore.",
+    name: "session reminders",
+  },
+} as const;
 
 function page(title: string, body: string, status = 200): Response {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="robots" content="noindex" /><title>${escapeHtml(title)} · KeepOnCourse</title></head>
@@ -391,25 +410,26 @@ function page(title: string, body: string, status = 200): Response {
 }
 
 /** GET shows a confirm button (link scanners don't unsubscribe anyone); POST unsubscribes. */
-export async function handleUnsubscribe(request: Request, env: DigestEnv, token: string): Promise<Response> {
+export async function handleUnsubscribe(request: Request, env: DigestEnv, { kind, token }: { kind: "weekly" | "reminders"; token: string }): Promise<Response> {
+  const about = UNSUBSCRIBE[kind];
   const muted = "color:#5a6b85;font-size:15px;line-height:1.6;";
   const settings = `${(env.APP_URL || "https://keeponcourse.com").replace(/\/+$/, "")}/#/`;
   if (request.method === "GET" || request.method === "HEAD") {
     return page(
-      "Unsubscribe from the weekly check-in?",
-      `<p style="${muted}">You'll stop getting the Monday email with your study week. Your account and plans stay as they are.</p>
+      about.question,
+      `<p style="${muted}">${about.what} Your account and plans stay as they are.</p>
 <form method="post" style="margin:20px 0 0;"><button type="submit" style="padding:12px 20px;border:0;border-radius:10px;background:#7c3aed;color:#fff;font-size:15px;font-weight:700;cursor:pointer;">Unsubscribe</button></form>`,
     );
   }
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
   if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) return page("Something went wrong", `<p style="${muted}">Please try again later.</p>`, 503);
-  const response = await rpc(env, "unsubscribe_weekly", { token });
+  const response = await rpc(env, about.rpc, { token });
   if (!response.ok) {
-    console.error("unsubscribe_weekly failed:", response.status, await response.text().catch(() => ""));
-    return page("Something went wrong", `<p style="${muted}">We couldn't unsubscribe you just now. Please try again, or turn the weekly check-in off in your account.</p>`, 503);
+    console.error(`${about.rpc} failed:`, response.status, await response.text().catch(() => ""));
+    return page("Something went wrong", `<p style="${muted}">We couldn't unsubscribe you just now. Please try again, or turn ${about.name} off in your account.</p>`, 503);
   }
   return page(
     "You're unsubscribed",
-    `<p style="${muted}">You won't get the weekly check-in email anymore. You can turn it back on any time in your <a href="${escapeHtml(settings)}" style="color:#6d28d9;">KeepOnCourse account</a>.</p>`,
+    `<p style="${muted}">${about.done} You can turn it back on any time in your <a href="${escapeHtml(settings)}" style="color:#6d28d9;">KeepOnCourse account</a>.</p>`,
   );
 }

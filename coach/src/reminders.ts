@@ -8,14 +8,16 @@
  * finish_reminders forgets browsers that have unsubscribed, and releases
  * reminders a push service couldn't take just now so the next run retries.
  *
- * GET  /push/key   the public key browsers subscribe with (503 until set up)
+ * GET  /push/key   the public key browsers subscribe with, and whether reminders
+ *                  can go by email instead (503 until set up)
  * POST /push/test  sends the signed-in caller's browser a test notification
  */
-import { rpc, sha256, type DigestEnv } from "./digest";
+import { rpc, sha256 } from "./digest";
 import { loadVapidKeys, sendPush, type PushResult, type PushTarget } from "./push";
+import type { ReminderEmailEnv } from "./reminderEmail";
 import { bearerToken } from "./usage";
 
-export interface RemindersEnv extends DigestEnv {
+export interface RemindersEnv extends ReminderEmailEnv {
   /** Secret, see push.ts */
   VAPID_KEYS?: string;
 }
@@ -79,7 +81,7 @@ const notSetUp = (cors: Record<string, string>) => json({ error: "Reminders aren
 
 export async function handlePushKey(env: RemindersEnv, cors: Record<string, string>): Promise<Response> {
   const keys = env.DIGEST_JOB_KEY ? await loadVapidKeys(env.VAPID_KEYS) : null;
-  return keys ? json({ key: keys.publicKey }, 200, cors) : notSetUp(cors);
+  return keys ? json({ key: keys.publicKey, email: Boolean(env.RESEND_API_KEY) }, 200, cors) : notSetUp(cors);
 }
 
 /** POST /push/test { endpoint }: only to a browser the caller has turned reminders on for. */

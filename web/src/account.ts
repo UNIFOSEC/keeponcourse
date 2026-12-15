@@ -192,6 +192,21 @@ export class Account {
     if (error) throw new Error("Couldn't save your reminder settings. Please try again.");
   }
 
+  /** Session reminders by email for this account, or null when they're off. */
+  async reminderEmail(): Promise<{ lead: number; timezone: string } | null> {
+    const sb = await client();
+    const { data, error } = await sb.rpc("my_reminder_email");
+    if (error) throw new Error("Couldn't load your reminder settings.");
+    const d = data as { lead_minutes?: unknown; timezone?: unknown } | null;
+    return d && typeof d.lead_minutes === "number" ? { lead: d.lead_minutes, timezone: String(d.timezone) } : null;
+  }
+
+  async setReminderEmail(enabled: boolean, lead: number, timezone: string): Promise<void> {
+    const sb = await client();
+    const { error } = await sb.rpc("set_reminder_email", { enabled, lead, tz: timezone });
+    if (error) throw new Error("Couldn't save your reminder settings. Please try again.");
+  }
+
   async deletePushDevice(endpoint: string): Promise<void> {
     const sb = await client();
     const { error } = await sb.rpc("delete_push_device", { push_endpoint: endpoint });

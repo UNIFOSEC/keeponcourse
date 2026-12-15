@@ -101,13 +101,13 @@ export function gettingStartedCard(ctx: Ctx, courses: Course[], rerender: () => 
         : h("a", { class: "btn btn-secondary btn-sm", attrs: { href: "#/about" } }, h("span", {}, "How to install")),
     },
     // After installing: iPhones only allow notifications once the app is on the Home Screen
-    ...(ctx.reminders && ["on", "off", "install"].includes(ctx.reminders.status)
+    ...(ctx.reminders && (["on", "off", "install"].includes(ctx.reminders.status) || ctx.reminders.usesEmail)
       ? [
           {
-            done: ctx.reminders.status === "on",
+            done: ctx.reminders.active,
             icon: "bell" as const,
             title: "Turn on session reminders",
-            text: "A notification on this device before each study session, so you don't have to remember.",
+            text: "A notification (or an email) before each study session, so you don't have to remember.",
             action: h("button", { class: "btn btn-secondary btn-sm", attrs: { type: "button" }, on: { click: () => ctx.openAccount() } }, h("span", {}, "Turn them on")),
           },
         ]

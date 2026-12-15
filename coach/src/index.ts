@@ -17,6 +17,7 @@ import { handlePartnerInvite } from "./invite";
 import { handleDigestTest, handleUnsubscribe, matchUnsubscribePath, runWeeklyDigest } from "./digest";
 import { planFromSyllabus, validatePlanRequest } from "./planner";
 import { SYSTEM_PROMPT, TOOLS } from "./prompt";
+import { handleReminderEmailTest, runReminderEmails } from "./reminderEmail";
 import { handlePushKey, handlePushTest, runReminders, type RemindersEnv } from "./reminders";
 import { accountStats, anonHistory, estimateCost, rollUpAnon, StatsError, type TokenCounts } from "./stats";
 import { bearerToken, limitOf, peekUsage, recordTokens, useMessage, UsageError, type Usage } from "./usage";
@@ -67,10 +68,10 @@ export default {
       return serveFeed(feedToken, env);
     }
 
-    // One-click unsubscribe from the weekly email: opened from mail apps, so no
+    // One-click unsubscribe from the weekly email or reminder emails: opened from mail apps, so no
     // Origin check; the 64-character token in the path is the credential
-    const unsubscribeToken = matchUnsubscribePath(url.pathname);
-    if (unsubscribeToken) return handleUnsubscribe(request, env, unsubscribeToken);
+    const unsubscribe = matchUnsubscribePath(url.pathname);
+    if (unsubscribe) return handleUnsubscribe(request, env, unsubscribe);
 
     // A sample of the signed-in user's weekly email
     if (url.pathname === "/digest/test") {
@@ -92,6 +93,13 @@ export default {
       if (request.method !== method) return json({ error: `Use ${method}` }, 405, cors);
       if (!origin) return json({ error: "This origin isn't allowed to use Coach.", code: "forbidden" }, 403);
       return method === "GET" ? handlePushKey(env, cors) : handlePushTest(request, env, cors);
+    }
+
+    // A sample session reminder, by email
+    if (url.pathname === "/reminders/email-test") {
+      if (request.method !== "POST") return json({ error: "Use POST" }, 405, cors);
+      if (!origin) return json({ error: "This origin isn't allowed to use Coach.", code: "forbidden" }, 403);
+      return handleReminderEmailTest(request, env, cors);
     }
 
     // Today's allowance, for the app's "N messages left today"
@@ -165,8 +173,9 @@ export default {
       // Keep yesterday's anonymous totals before the per-visitor counters expire
       if (env.COACH_USAGE) ctx.waitUntil(rollUpAnon(env.COACH_USAGE).then(() => undefined));
     } else if (controller.cron === REMINDERS) {
-      // Every 5 minutes: notifications for study sessions about to start
+      // Every 5 minutes: notifications and emails for study sessions about to start
       ctx.waitUntil(runReminders(env).then(() => undefined));
+      ctx.waitUntil(runReminderEmails(env).then(() => undefined));
     } else {
       // Hourly: weekly check-in emails for users whose Monday morning it is
       ctx.waitUntil(runWeeklyDigest(env).then(() => undefined));

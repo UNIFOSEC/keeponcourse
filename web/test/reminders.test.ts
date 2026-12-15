@@ -13,7 +13,7 @@ const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 /** A browser with a push service, and an account that remembers devices. */
-function setup({ permission = "default", answer = "granted", serverKey = KEY as string | null, user = "u1" as string | null } = {}) {
+function setup({ permission = "default", answer = "granted", serverKey = KEY as string | null, user = "u1" as string | null, byEmail = false } = {}) {
   let subscription: { endpoint: string; key: string } | null = null;
   let n = 0;
   const wrap = (s: { endpoint: string; key: string }) => ({
@@ -31,6 +31,7 @@ function setup({ permission = "default", answer = "granted", serverKey = KEY as 
   const notification = { permission, requestPermission: vi.fn(async () => (notification.permission = answer)) };
   vi.stubGlobal("Notification", notification);
 
+  const mail: { setting: { lead: number; timezone: string } | null } = { setting: null };
   const devices = new Map<string, { lead: number; timezone: string }>();
   const listeners = new Set<() => void>();
   const account = {
@@ -38,15 +39,17 @@ function setup({ permission = "default", answer = "granted", serverKey = KEY as 
     subscribe: (fn: () => void) => (listeners.add(fn), () => listeners.delete(fn)),
     pushDevice: vi.fn(async (endpoint: string) => devices.get(endpoint) ?? null),
     savePushDevice: vi.fn(async (d: { endpoint: string; lead: number; timezone: string }) => void devices.set(d.endpoint, { lead: d.lead, timezone: d.timezone })),
+    reminderEmail: vi.fn(async () => mail.setting),
+    setReminderEmail: vi.fn(async (on: boolean, lead: number, timezone: string) => void (mail.setting = on ? { lead, timezone } : null)),
     deletePushDevice: vi.fn(async (endpoint: string) => void devices.delete(endpoint)),
   };
   const signIn = (id: string | null) => {
     account.state = id ? { status: "signed-in", userId: id, email: "a@x.test" } : { status: "signed-out" };
     listeners.forEach((fn) => fn());
   };
-  const server = { key: vi.fn(async () => serverKey), test: vi.fn(async () => {}) };
+  const server = { key: vi.fn(async () => serverKey === null ? null : { key: serverKey, email: byEmail }), test: vi.fn(async () => {}), testEmail: vi.fn(async () => "a@x.test") };
   const make = () => new Reminders(account as unknown as Account, server);
-  return { make, account, devices, server, notification, pushManager, signIn, browser: { get: () => subscription, set: (s: typeof subscription) => (subscription = s) } };
+  return { make, account, devices, mail, server, notification, pushManager, signIn, browser: { get: () => subscription, set: (s: typeof subscription) => (subscription = s) } };
 }
 
 beforeEach(() => localStorage.clear());
@@ -83,6 +86,36 @@ describe("Reminders", () => {
     const off = setup({ serverKey: null }).make();
     await off.load();
     expect(off.status).toBe("unavailable");
+  });
+
+  it("explains the wait for permission, and accepts an answer from the site settings", async () => {
+    const t = setup();
+    let changed = () => {};
+    Object.defineProperty(navigator, "permissions", { configurable: true, value: { query: async () => ({ addEventListener: (_: string, fn: () => void) => (changed = fn) }) } });
+    t.notification.requestPermission.mockReturnValue(new Promise(() => {})); // the question is never answered
+    const r = t.make();
+    const { el } = createReminderSettings(r, "x");
+    await r.load();
+    const on = r.turnOn();
+    await flush();
+    expect(el.textContent).toContain("Choose Allow");
+    t.notification.permission = "granted";
+    changed();
+    await on;
+    expect(r.status).toBe("on");
+    expect(el.textContent).not.toContain("Choose Allow");
+    expect(el.querySelector<HTMLInputElement>("input")!).toMatchObject({ checked: true, disabled: false });
+
+    // Blocked, then allowed again, with no reload
+    t.notification.permission = "denied";
+    changed();
+    await flush();
+    expect(r.status).toBe("denied");
+    t.notification.permission = "granted";
+    changed();
+    await flush();
+    expect(r.status).toBe("on");
+    Reflect.deleteProperty(navigator, "permissions");
   });
 
   it("stops at sign-out, resumes for the same person, and never for someone else", async () => {
@@ -152,6 +185,94 @@ describe("Reminders", () => {
     expect(isAppleMobile({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", maxTouchPoints: 5 })).toBe(true); // iPad
     expect(isAppleMobile({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", maxTouchPoints: 0 })).toBe(false);
     expect(isAppleMobile({ userAgent: "Mozilla/5.0 (Linux; Android 16; Pixel 10)", maxTouchPoints: 5 })).toBe(false);
+  });
+});
+
+describe("reminders by email", () => {
+  const parts = (el: HTMLElement) => ({ box: el.querySelector<HTMLInputElement>("input")!, button: (text: string) => [...el.querySelectorAll("button")].find((b) => b.textContent === text) });
+
+  it("turns on with one tap when notifications are blocked, with nothing to allow", async () => {
+    const t = setup({ permission: "denied", byEmail: true });
+    const r = t.make();
+    const { el } = createReminderSettings(r, "x");
+    document.body.replaceChildren(el);
+    await r.load();
+    expect(parts(el).box).toMatchObject({ checked: false, disabled: false });
+    expect(el.textContent).toContain("An email before each study session, because notifications are blocked");
+    parts(el).box.click();
+    await flush();
+    expect(t.notification.requestPermission).not.toHaveBeenCalled();
+    expect(t.mail.setting).toEqual({ lead: 10, timezone: ZONE });
+    expect(parts(el).box).toMatchObject({ checked: true, disabled: false });
+    expect(el.textContent).toContain("You'll get an email before each study session");
+
+    await r.setLead(30);
+    expect(t.mail.setting?.lead).toBe(30);
+    expect(await r.sendTest()).toBe("a@x.test");
+    expect(t.server.test).not.toHaveBeenCalled();
+
+    parts(el).box.click();
+    await flush();
+    expect(t.mail.setting).toBeNull();
+    expect(parts(el).box).toMatchObject({ checked: false, disabled: false });
+  });
+
+  it("offers email while the browser's question goes unanswered", async () => {
+    const t = setup({ byEmail: true });
+    t.notification.requestPermission.mockReturnValue(new Promise(() => {}));
+    const r = t.make();
+    const { el } = createReminderSettings(r, "x");
+    document.body.replaceChildren(el);
+    await r.load();
+    parts(el).box.click();
+    await flush();
+    parts(el).button("Use email instead")!.click();
+    await flush();
+    await flush();
+    expect(r).toMatchObject({ status: "off", email: true, active: true, busy: false, asking: false });
+    expect(t.devices.size).toBe(0);
+    expect(parts(el).box).toMatchObject({ checked: true, disabled: false });
+  });
+
+  it("stays with email when notifications become possible, and swaps on request, never both", async () => {
+    const t = setup({ permission: "denied", byEmail: true });
+    const r = t.make();
+    const { el } = createReminderSettings(r, "x");
+    document.body.replaceChildren(el);
+    await r.load();
+    await r.turnOn();
+    t.notification.permission = "granted";
+    await r.load();
+    expect(r).toMatchObject({ status: "off", email: true });
+    parts(el).button("Use notifications on this device instead")!.click();
+    await flush();
+    await flush();
+    expect(r).toMatchObject({ status: "on", email: false });
+    expect(t.mail.setting).toBeNull();
+    expect(t.devices.size).toBe(1);
+  });
+
+  it("is on in every browser of the account, survives sign-out, and follows the time zone", async () => {
+    const t = setup({ byEmail: true });
+    t.mail.setting = { lead: 60, timezone: "Asia/Tokyo" };
+    const r = t.make();
+    await r.load();
+    expect(r).toMatchObject({ active: true, lead: 60 });
+    expect(t.mail.setting).toEqual({ lead: 60, timezone: ZONE });
+    await r.pause();
+    t.signIn(null);
+    expect(r.active).toBe(false);
+    expect(t.mail.setting).not.toBeNull();
+  });
+
+  it("keeps notifications working when the email setting can't be read", async () => {
+    const t = setup({ byEmail: true });
+    t.account.reminderEmail.mockRejectedValue(new Error("not there yet"));
+    const r = t.make();
+    await r.load();
+    expect(r).toMatchObject({ status: "off", emailAvailable: false });
+    await r.turnOn();
+    expect(r.status).toBe("on");
   });
 });
 

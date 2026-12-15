@@ -4,11 +4,13 @@ import { isInstalled } from "./install";
 
 /**
  * Session reminders: a notification shortly before each study session, per
- * browser. The browser's push service delivers them, so they arrive with the
+ * browser, or an email where notifications aren't possible (blocked, not
+ * supported, or an iPhone without the app on its Home Screen). The browser's push service delivers them, so they arrive with the
  * app closed; the Coach Worker sends them (coach/src/reminders.ts) and the
  * service worker shows them (public/sw.js).
  *
- * The setting belongs to one person in one browser: signing out stops
+ * Email is one setting per account. The notification setting belongs to one
+ * person in one browser: signing out stops
  * reminders there, and signing back in as the same person resumes them.
  */
 
@@ -45,9 +47,11 @@ export interface PushDevice {
 
 /** The server side: Coach's routes. */
 export interface ReminderServer {
-  /** The public key to subscribe with, or null when reminders aren't set up */
-  key(): Promise<string | null>;
+  /** The public key to subscribe with, and whether email works too; null when reminders aren't set up */
+  key(): Promise<{ key: string; email: boolean } | null>;
   test(endpoint: string): Promise<void>;
+  /** Emails a sample; returns the address it went to */
+  testEmail(): Promise<string>;
 }
 
 const CHOICE_KEY = "koc.reminders";
@@ -55,6 +59,8 @@ const CHOICE_KEY = "koc.reminders";
 interface Choice {
   user: string;
   lead: number;
+  /** Chose email here, so don't switch to notifications on their own */
+  email?: boolean;
 }
 
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -81,6 +87,14 @@ export class Reminders {
   status: ReminderStatus = "idle";
   lead: number = DEFAULT_LEAD;
   busy = false;
+  /** Reminder emails are on for this account */
+  email = false;
+  emailAvailable = false;
+  /** Waiting for the person to answer the browser's permission question (which some browsers show only as a small icon) */
+  asking = false;
+  private watching = false;
+  private answered: ((permission: NotificationPermission) => void) | null = null;
+  private current: Promise<void> | null = null;
   private key: string | null = null;
   private user: string | null = null;
   private seq = 0;
@@ -92,6 +106,16 @@ export class Reminders {
   ) {
     account.subscribe(() => this.onAccount());
     this.onAccount();
+  }
+
+  /** Reminders reach this person, one way or the other. */
+  get active(): boolean {
+    return this.status === "on" || this.email;
+  }
+
+  /** Where notifications can't work, the switch uses email instead. */
+  get usesEmail(): boolean {
+    return this.emailAvailable && (this.status === "denied" || this.status === "unsupported" || this.status === "install");
   }
 
   subscribe(listener: () => void): () => void {
@@ -114,10 +138,14 @@ export class Reminders {
   }
 
   private async check(user: string): Promise<ReminderStatus> {
-    this.key = await this.server.key();
-    if (!this.key) return "unavailable";
+    const server = await this.server.key();
+    if (!server) return "unavailable";
+    this.key = server.key;
+    await this.checkEmail(server.email);
+    if (user !== this.user) return "idle";
     if (isAppleMobile() && !isInstalled()) return "install";
     if (!canNotify()) return "unsupported";
+    this.watchPermission();
     if (Notification.permission === "denied") return "denied";
     const worker = await registration();
     if (!worker) return "unsupported";
@@ -133,7 +161,7 @@ export class Reminders {
     }
     // On for this person here before, but the subscription lapsed or they signed out in between
     const choice = readJSON<Choice | null>(CHOICE_KEY, null);
-    if (choice?.user === user && Notification.permission === "granted") {
+    if (choice?.user === user && !choice.email && Notification.permission === "granted") {
       this.lead = LEADS.some((l) => l.minutes === choice.lead) ? choice.lead : DEFAULT_LEAD;
       await this.register(worker, this.lead);
       return "on";
@@ -141,11 +169,42 @@ export class Reminders {
     return "off";
   }
 
+  private async checkEmail(available: boolean): Promise<void> {
+    this.email = false;
+    this.emailAvailable = available;
+    if (!available) return;
+    try {
+      const saved = await this.account.reminderEmail();
+      if (!saved) return;
+      this.email = true;
+      this.lead = saved.lead;
+      if (saved.timezone !== timeZone()) await this.account.setReminderEmail(true, saved.lead, timeZone());
+    } catch {
+      this.emailAvailable = this.email; // notifications can still work
+    }
+  }
+
+  /** Sends reminders by email from now on, instead of waiting for (or using) notifications. */
+  async useEmail(): Promise<void> {
+    if (!this.user || !this.emailAvailable) return;
+    // Give up on an unanswered permission question first
+    this.answered?.("default");
+    await this.current?.catch(() => {});
+    if (this.busy) return;
+    const user = this.user;
+    await this.run(async () => {
+      await this.account.setReminderEmail(true, this.lead, timeZone());
+      this.email = true;
+      writeJSON(CHOICE_KEY, { user, lead: this.lead, email: true } satisfies Choice);
+    });
+  }
+
   /** Turns reminders on. Call straight from a tap: browsers only ask for permission then. */
   async turnOn(): Promise<void> {
     if (this.busy || !this.user || !this.key) return;
+    if (this.usesEmail) return this.useEmail();
     await this.run(async () => {
-      const permission = await Notification.requestPermission();
+      const permission = await this.ask();
       if (permission !== "granted") {
         this.set(permission === "denied" ? "denied" : "off");
         return;
@@ -154,27 +213,70 @@ export class Reminders {
       if (!worker) throw new Error("KeepOnCourse is still getting ready in this browser. Reload the page and try again.");
       await this.register(worker, this.lead);
       this.set("on");
+      // Notifications replace emails, so nobody gets both for one session
+      if (this.email) {
+        await this.account.setReminderEmail(false, this.lead, timeZone());
+        this.email = false;
+      }
     });
+  }
+
+  /** Asks for permission; also takes an answer given in the browser's site settings instead of its pop-up. */
+  private async ask(): Promise<NotificationPermission> {
+    const asked = Notification.requestPermission(); // first, while the tap still counts
+    const elsewhere = new Promise<NotificationPermission>((resolve) => (this.answered = resolve));
+    this.asking = Notification.permission === "default";
+    this.emit();
+    try {
+      return await Promise.race([asked, elsewhere]);
+    } finally {
+      this.asking = false;
+      this.answered = null;
+    }
+  }
+
+  /** Follows changes made in the browser's site settings, so nobody has to reload. */
+  private watchPermission(): void {
+    if (this.watching || !navigator.permissions?.query) return;
+    this.watching = true;
+    navigator.permissions.query({ name: "notifications" }).then(
+      (permission) =>
+        permission.addEventListener("change", () => {
+          if (this.answered) {
+            if (Notification.permission !== "default") this.answered(Notification.permission);
+          } else if (!this.busy) void this.load();
+        }),
+      () => {}, // not supported here; reloading the page still works
+    );
   }
 
   async turnOff(): Promise<void> {
     if (this.busy) return;
     await this.run(async () => {
       writeString(CHOICE_KEY, null);
-      await this.unregister();
-      this.set("off");
+      if (this.status === "on") {
+        await this.unregister();
+        this.set("off");
+      }
+      if (this.email) {
+        await this.account.setReminderEmail(false, this.lead, timeZone());
+        this.email = false;
+      }
     });
   }
 
   async setLead(minutes: number): Promise<void> {
-    if (this.busy || this.status !== "on") return;
+    if (this.busy || !this.active) return;
     const before = this.lead;
     this.lead = minutes;
     await this.run(async () => {
       try {
-        const worker = await registration();
-        if (!worker) throw new Error("Couldn't save that. Reload the page and try again.");
-        await this.register(worker, minutes);
+        if (this.email) await this.account.setReminderEmail(true, minutes, timeZone());
+        if (this.status === "on") {
+          const worker = await registration();
+          if (!worker) throw new Error("Couldn't save that. Reload the page and try again.");
+          await this.register(worker, minutes);
+        }
       } catch (error) {
         this.lead = before;
         throw error;
@@ -182,10 +284,13 @@ export class Reminders {
     });
   }
 
-  async sendTest(): Promise<void> {
+  /** Returns the address for an email test, or null for a notification. */
+  async sendTest(): Promise<string | null> {
+    if (this.status !== "on") return this.server.testEmail();
     const subscription = await (await registration())?.pushManager.getSubscription();
     if (!subscription) throw new Error("Reminders are off in this browser. Turn them on first.");
     await this.server.test(subscription.endpoint);
+    return null;
   }
 
   /** Before signing out: the next person here mustn't get this person's reminders. Never blocks signing out. */
@@ -233,9 +338,11 @@ export class Reminders {
   private async run(action: () => Promise<void>): Promise<void> {
     this.busy = true;
     this.emit();
+    this.current = action();
     try {
-      await action();
+      await this.current;
     } finally {
+      this.current = null;
       this.busy = false;
       this.emit();
     }
@@ -248,9 +355,11 @@ export class Reminders {
     this.user = user;
     this.seq++;
     this.lead = DEFAULT_LEAD;
+    this.email = false;
     this.set("idle");
-    // Already allowed here: keep the subscription and time zone current. Otherwise wait until someone looks.
-    if (user && canNotify() && Notification.permission === "granted") void this.load();
+    // Already in use here: keep the subscription and time zone current. Otherwise wait until someone looks.
+    const choice = readJSON<Choice | null>(CHOICE_KEY, null);
+    if (user && ((canNotify() && Notification.permission === "granted") || (choice?.email && choice.user === user))) void this.load();
   }
 
   private set(status: ReminderStatus): void {

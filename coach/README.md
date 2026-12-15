@@ -105,6 +105,8 @@ A cron trigger every 5 minutes (`src/reminders.ts`) notifies people whose study 
 2. Re-run [`supabase/schema.sql`](../supabase/schema.sql).
 3. From this folder: `npm run push-keys`. It creates the signing key and stores it as the secret `VAPID_KEYS`, without printing it or writing it to a file. The app gets the public half from `GET /push/key`.
 
+**By email**, for people whose browser can't show notifications (`src/reminderEmail.ts`): the same cron sends one Resend batch, using the weekly email's `RESEND_API_KEY`. Resend's free plan allows 100 emails a day, shared with sign-in emails, so reminders stop at `REMINDER_EMAILS_DAILY` (50, in `wrangler.jsonc`) in any 24 hours across everyone, and 6 per person; past that, people don't get a reminder. Raise it on a paid plan. Failed batches are released and retried on the next run.
+
 Don't replace `VAPID_KEYS` without a reason: devices stop getting reminders until the person next opens the app, which renews them. Each run sends at most 40 reminders, because Workers' free plan allows 50 outgoing requests per run; on a paid plan, raise `MAX_PER_RUN`. Devices whose subscription has ended (404 or 410) are forgotten, and reminders a push service couldn't take (429, 5xx, network) are retried on the next run while there's still time.
 
 ## API
@@ -134,6 +136,6 @@ Send `Authorization: Bearer <Supabase access token>` to use a signed-in user's a
 
 `POST /partners/invite` (signed in, from the app) emails a study partner their invite link: `{ invite_id, email, reply_to }`. The invite must belong to the caller, the email is a fixed template whose only user text is their display name (which must look like a name), the address is used once and not stored, `reply_to` adds the caller's verified address, and each account can send 5 a day. Uses the same `RESEND_API_KEY` as the weekly email.
 
-`GET /push/key` returns the public key browsers subscribe to session reminders with, or 503 until reminders are set up. `POST /push/test` with `{ "endpoint" }` (signed in, from the app) sends a test notification, only to a device the caller has turned reminders on for, at most 10 a day.
+`GET /push/key` returns the public key browsers subscribe to session reminders with and whether reminders can go by email (`{ "key", "email" }`), or 503 until reminders are set up. `POST /reminders/email-test` (signed in, from the app) emails the caller a sample once they've opted in, at most 3 a day. `/unsubscribe/reminders/<token>` works like the weekly email's unsubscribe link. `POST /push/test` with `{ "endpoint" }` (signed in, from the app) sends a test notification, only to a device the caller has turned reminders on for, at most 10 a day.
 
 `GET /health` returns `{"ok":true,"model":"..."}`.

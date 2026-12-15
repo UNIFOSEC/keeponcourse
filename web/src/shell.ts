@@ -72,7 +72,7 @@ export function mountShell(root: HTMLElement, app: App): void {
   const timeOffDialog = createTimeOffDialog(app);
   const panel = createCoursePanel(app, (course) => planWizard.open(course), (course) => catchUpDialog.open(course));
   const settings = createSettingsDialog(app);
-  const reminders = new Reminders(app.account, { key: () => coach.pushKey(), test: (endpoint) => coach.sendTestReminder(endpoint) });
+  const reminders = new Reminders(app.account, { key: () => coach.pushKey(), test: (endpoint) => coach.sendTestReminder(endpoint), testEmail: () => coach.sendTestReminderEmail() });
   const accountDialog = createAccountDialog(app, app.account, () => coach.reset(), coach.configured ? () => coach.sendSampleDigest() : undefined, reminders);
   const importDialog = createImportDialog(app);
   const partnerDialog = createPartnerDialog(app, () => view?.update(), coach.configured ? (id, email, replyTo) => coach.sendPartnerInvite(id, email, replyTo) : undefined);

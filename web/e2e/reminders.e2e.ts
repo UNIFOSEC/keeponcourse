@@ -49,13 +49,15 @@ async function signedIn(context: BrowserContext, page: Page, { setUp = true } = 
   };
   const backend: Backend = { rpc: [], course, setUp };
   let device: { lead_minutes: number; timezone: string } | null = null;
+  let email: { lead_minutes: number; timezone: string } | null = null;
   const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "*" };
   await context.route(/workers\.dev|supabase\.co/, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     const reply = (json: unknown, status = 200) => route.fulfill({ status, json, headers: cors });
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
-    if (url.pathname === "/push/key") return setUp ? reply({ key: SERVER_KEY }) : reply({ error: "no" }, 503);
+    if (url.pathname === "/reminders/email-test") return reply({ ok: true, to: "learner@example.com" });
+    if (url.pathname === "/push/key") return setUp ? reply({ key: SERVER_KEY, email: true }) : reply({ error: "no" }, 503);
     if (url.pathname === "/push/test") return reply({ ok: true });
     if (url.pathname.endsWith("/courses")) {
       if (request.method() === "PATCH") Object.assign(course, request.postDataJSON());
@@ -67,7 +69,8 @@ async function signedIn(context: BrowserContext, page: Page, { setUp = true } = 
       backend.rpc.push({ name, body });
       if (name === "save_push_device") device = { lead_minutes: body.lead, timezone: body.tz };
       if (name === "delete_push_device") device = null;
-      return reply(name === "my_push_device" ? device : name === "my_weekly_checkin" ? false : null);
+      if (name === "set_reminder_email") email = body.enabled ? { lead_minutes: body.lead, timezone: body.tz } : null;
+      return reply(name === "my_push_device" ? device : name === "my_reminder_email" ? email : name === "my_weekly_checkin" ? false : null);
     }
     if (url.pathname.endsWith("/logout")) return reply({});
     return route.abort();
@@ -174,6 +177,26 @@ test("turns reminders on, changes them, and stops them on sign-out", async ({ pa
   expect(backend.rpc.filter((c) => c.name === "delete_push_device")).toHaveLength(1);
   expect(await page.evaluate(() => sessionStorage.getItem("push"))).toBeNull();
   expect(errors).toEqual([]);
+});
+
+test("uses email when notifications are blocked, without asking for anything", async ({ page, context }) => {
+  const backend = await signedIn(context, page);
+  await page.addInitScript(() => Object.defineProperty(Notification, "permission", { get: () => "denied" }));
+  await openWithWorker(page, "#/calendar");
+  const toggle = page.getByRole("checkbox", { name: /Session reminders/ });
+  await expect(toggle).toBeEnabled();
+  await expect(page.getByText(/An email before each study session, because notifications are blocked/)).toBeVisible();
+  await toggle.click();
+  await expect(page.getByText("Session reminders are on. They'll come by email.")).toBeVisible();
+  await expect(toggle).toBeChecked();
+  expect(backend.rpc.filter((c) => c.name === "set_reminder_email").map((c) => c.body)).toEqual([{ enabled: true, lead: 10, tz: "America/New_York" }]);
+  await page.getByRole("button", { name: "Send a test" }).click();
+  await expect(page.getByText(/Test sent to learner@example.com/)).toBeVisible();
+  await page.reload();
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(page.getByText("Session reminders are off.")).toBeVisible();
+  await expect(toggle).not.toBeChecked();
 });
 
 test("a reminder shows the session, and Move to tomorrow moves it", async ({ page, context }) => {
