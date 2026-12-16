@@ -9,7 +9,7 @@ const ROWS: SeedRow[] = [
   ["Python for Beginners", "Variables, loops and functions, ending with three small automation projects.", -12, "Completed", 70],
   ["Digital Photography Basics", "Exposure, composition and editing, shooting one themed photo set each week.", -30, "Completed", 90],
   ["Intro to Statistics", "Probability, distributions and hypothesis testing, practiced on real data sets.", 9, "In Progress", 40],
-  ["Conversational Spanish", "Everyday conversations, past tenses and 500 core words, with weekly speaking practice.", 21, "In Progress", 35],
+  ["AI Fundamentals", "How AI works and where it goes wrong: machine learning, neural networks and language models, with hands-on practice.", 21, "In Progress", 35],
   ["Project Management Fundamentals", "Planning, scheduling, risk and stakeholder communication, preparing for a certification exam.", -3, "Not Started", 28],
   ["Personal Finance 101", "Budgeting, saving, credit and investing basics for building lasting money habits.", 45, "Not Started", 20],
   ["UX Design Foundations", "User research, wireframes and usability testing, ending with a portfolio case study.", 60, "Not Started", 14],
@@ -17,20 +17,20 @@ const ROWS: SeedRow[] = [
 ];
 
 /**
- * A sample study plan for "Conversational Spanish", so the demo shows plans,
+ * A sample study plan for "AI Fundamentals", so the demo shows plans,
  * check-ins, the calendar, a streak and catch-up: started two weeks ago on
  * Mon/Wed/Fri evenings, past sessions done except the latest one, which was
  * missed.
  */
-function spanishPlan(today: string): StudyPlan {
+function aiPlan(today: string): StudyPlan {
   const modules: StudyPlan["modules"] = [
-    { title: "Greetings and introductions", summary: "Say hello, introduce yourself and ask simple questions.", hours: 2, done: false },
-    { title: "Present tense", summary: "Regular and common irregular verbs in everyday sentences.", hours: 3, done: false },
-    { title: "Past tense", summary: "Talk about what you did: preterite and imperfect.", hours: 3, done: false, links: [{ url: "https://en.wikipedia.org/wiki/Spanish_conjugation", title: "Verb tables" }], notes: "Preterite: finished actions (ayer comí).\nImperfect: habits and background (comía).\nStill mixing up fui and era." },
-    { title: "Travel conversations", summary: "Directions, restaurants, hotels and small talk.", hours: 2, done: false },
-    { title: "Review and speaking test", summary: "Put it together in a recorded five-minute conversation.", hours: 2, done: false },
+    { title: "What AI is", summary: "Rules, machine learning and generative AI, and what each is good at.", hours: 2, done: false },
+    { title: "How machines learn", summary: "Training data, features, supervised and unsupervised learning, and overfitting.", hours: 3, done: false },
+    { title: "Neural networks", summary: "Layers, weights and how a network learns from its mistakes.", hours: 3, done: false, links: [{ url: "https://en.wikipedia.org/wiki/Neural_network_(machine_learning)", title: "Wikipedia article" }], notes: "Weights: how much each input counts.\nLoss: how wrong the network is. Training makes it smaller.\nStill mixing up epochs and batches." },
+    { title: "Language models and prompts", summary: "How chatbots predict text, why they make things up, and how to ask well.", hours: 2, done: false },
+    { title: "Using AI responsibly", summary: "Bias, privacy, checking answers, and when not to use AI.", hours: 1, done: false },
   ];
-  const test = { kind: "exam" as const, title: "Speaking test", date: addDays(today, 12), time: "10:00" };
+  const test = { kind: "exam" as const, title: "Final exam", date: addDays(today, 12), time: "10:00" };
   modules.push({ title: reviewTitle(test), summary: "", hours: 1, done: false, due: test });
   const startDate = addDays(weekStart(today), -14);
   const sessions = schedule(modules, { startDate, days: [1, 3, 5], sessionMinutes: 60 });
@@ -50,6 +50,6 @@ export function seedCourses(): Course[] {
     target_date: addDays(today, dueInDays),
     status,
     created_at: timestamp(new Date(now - addedDaysAgo * 86_400_000)),
-    ...(name === "Conversational Spanish" ? { plan: spanishPlan(today) } : {}),
+    ...(name === "AI Fundamentals" ? { plan: aiPlan(today) } : {}),
   }));
 }

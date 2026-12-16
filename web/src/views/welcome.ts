@@ -43,7 +43,7 @@ export function createWelcome(ctx: Ctx): View {
         h("div", { class: "landing-actions" }, tryDemo(), signIn()),
         h("p", { class: "landing-note" }, "The demo runs in your browser with sample courses. Sign in any time to keep your own, synced across devices."),
       ),
-      shot("screens/overview.jpg", "The KeepOnCourse overview: this week's study progress, today's session with Done and Skip buttons, and a course that's a session behind with a Catch up button.", "landing-hero-shot"),
+      shot("screens/overview.jpg", "The KeepOnCourse overview: this week's study progress, today's session with Start, Done, Skip and Move buttons, a course that's a session behind with a Catch up button, and an exam coming up.", "landing-hero-shot"),
     ),
 
     h(
@@ -62,7 +62,7 @@ export function createWelcome(ctx: Ctx): View {
     h(
       "section",
       { class: "landing-split" },
-      shot("screens/calendar.jpg", "The study calendar: a month view with sessions on Monday, Wednesday and Friday evenings, and a list of upcoming sessions.", "landing-split-shot"),
+      shot("screens/calendar.jpg", "The study calendar: a month view with sessions on Monday, Wednesday and Friday evenings, an exam coming up, and a list of upcoming sessions.", "landing-split-shot"),
       h(
         "div",
         {},
