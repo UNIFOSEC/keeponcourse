@@ -109,6 +109,16 @@ A cron trigger every 5 minutes (`src/reminders.ts`) notifies people whose study 
 
 Don't replace `VAPID_KEYS` without a reason: devices stop getting reminders until the person next opens the app, which renews them. Each run sends at most 40 reminders, because Workers' free plan allows 50 outgoing requests per run; on a paid plan, raise `MAX_PER_RUN`. Devices whose subscription has ended (404 or 410) are forgotten, and reminders a push service couldn't take (429, 5xx, network) are retried on the next run while there's still time.
 
+### Alerts when Coach is down
+
+The site owner gets an email when Coach stops working for a reason only they can fix (`src/alerts.ts`): the API key is rejected or refused, credits ran out, the spend limit is reached, or the model was retired. Busy spells and outages at Anthropic pass on their own and don't send anything. Alerts come from any failed chat, syllabus import or quiz, and from an hourly check that looks the model up with the key (free, no tokens), at most once in 24 hours per problem. The check can't see credits or spend limits, so those are noticed on the next real request.
+
+1. Set up `RESEND_API_KEY` as for the weekly email, if it isn't yet.
+2. `npx wrangler secret put ALERT_EMAIL` and type the address to alert. It's a secret because this repository is public.
+3. Within about 5 minutes, an email confirms that alerts are on.
+
+To stop them: `npx wrangler secret delete ALERT_EMAIL`. The emails contain nothing visitors wrote; Anthropic's exact error is in the Worker logs.
+
 ## API
 
 `POST /chat` with `{ "messages": [...] }` (Claude Messages API format). The response is newline-delimited JSON:

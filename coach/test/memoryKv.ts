@@ -1,4 +1,4 @@
-/** In-memory stand-in for a Workers KV namespace: get, getWithMetadata, put (with metadata) and paged list. */
+/** In-memory stand-in for a Workers KV namespace: get, getWithMetadata, put (with metadata), delete and paged list. */
 export function memoryKv(pageSize = 1000) {
   const data = new Map<string, { value: string; metadata: unknown }>();
   const kv = {
@@ -12,6 +12,9 @@ export function memoryKv(pageSize = 1000) {
     },
     async put(key: string, value: string, options: { metadata?: unknown } = {}) {
       data.set(key, { value, metadata: options.metadata ?? null });
+    },
+    async delete(key: string) {
+      data.delete(key);
     },
     async list({ prefix = "", cursor }: { prefix?: string; cursor?: string } = {}) {
       const names = [...data.keys()].filter((name) => name.startsWith(prefix)).sort();

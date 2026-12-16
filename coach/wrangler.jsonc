@@ -6,7 +6,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
   // 00:15 UTC daily: store yesterday's anonymous Coach totals (src/stats.ts).
-  // Hourly at :05: send weekly check-in emails to users whose Monday morning it is (src/digest.ts).
+  // Hourly at :05: send weekly check-in emails to users whose Monday morning it is (src/digest.ts),
+  // and check that Coach's API key still works (src/alerts.ts).
   // Every 5 minutes: notify people whose study session is about to start (src/reminders.ts).
   "triggers": { "crons": ["15 0 * * *", "5 * * * *", "*/5 * * * *"] },
   "vars": {
@@ -40,4 +41,5 @@
     { "name": "CHAT_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
   ]
   // The API key is a secret, never a var:  npx wrangler secret put ANTHROPIC_API_KEY
+  // So is the address to email when Coach is down:  npx wrangler secret put ALERT_EMAIL
 }

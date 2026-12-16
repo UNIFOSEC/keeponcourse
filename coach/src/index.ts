@@ -12,6 +12,7 @@
  *   {"type":"error","code":"...","message":"..."}
  */
 import Anthropic from "@anthropic-ai/sdk";
+import { alertOwner, checkCoach, coachProblem, confirmAlerts, type AlertEnv } from "./alerts";
 import { matchFeedPath, serveFeed } from "./calendar";
 import { handlePartnerInvite } from "./invite";
 import { handleDigestTest, handleUnsubscribe, matchUnsubscribePath, runWeeklyDigest } from "./digest";
@@ -24,7 +25,7 @@ import { accountStats, anonHistory, estimateCost, rollUpAnon, StatsError, type T
 import { bearerToken, limitOf, peekUsage, recordTokens, useMessage, UsageError, type Usage } from "./usage";
 import { RequestError, validateMessages } from "./validate";
 
-export interface Env extends RemindersEnv {
+export interface Env extends RemindersEnv, AlertEnv {
   ANTHROPIC_API_KEY: string;
   /** Comma-separated list, e.g. "https://unifosec.github.io,http://localhost:5173" */
   ALLOWED_ORIGINS: string;
@@ -178,9 +179,11 @@ export default {
       // Every 5 minutes: notifications and emails for study sessions about to start
       ctx.waitUntil(runReminders(env).then(() => undefined));
       ctx.waitUntil(runReminderEmails(env).then(() => undefined));
+      ctx.waitUntil(confirmAlerts(env).then(() => undefined));
     } else {
-      // Hourly: weekly check-in emails for users whose Monday morning it is
+      // Hourly: weekly check-in emails for users whose Monday morning it is, and whether Coach's key still works
       ctx.waitUntil(runWeeklyDigest(env).then(() => undefined));
+      ctx.waitUntil(checkCoach(env, model(env)).then(() => undefined));
     }
   },
 } satisfies ExportedHandler<Env>;
@@ -329,6 +332,7 @@ async function handleStructured<T>(task: StructuredTask<T>, request: Request, en
   } catch (error) {
     if (error instanceof RequestError) return json({ error: error.message, code: task.failedCode }, 422, { ...cors, ...usageHeaders(usage) });
     console.error(`${new URL(request.url).pathname} request failed:`, error);
+    ctx.waitUntil(alertOwner(env, coachProblem(error)));
     const { code, message } = describeError(error);
     return json({ error: message, code }, 502, { ...cors, ...usageHeaders(usage) });
   }
@@ -416,6 +420,7 @@ function streamReply(
       await send({ type: "done", stop_reason: message.stop_reason, content: message.content, model: message.model });
       if (userToken) ctx.waitUntil(recordTokens(env, userToken, tokensOf(message.usage)));
     } catch (error) {
+      ctx.waitUntil(alertOwner(env, coachProblem(error)));
       if (!clientGone) {
         console.error("Claude request failed:", error);
         await send({ type: "error", ...describeError(error) });
@@ -439,17 +444,12 @@ function streamReply(
 
 /** User-facing message for a failed Claude call. Details stay in the Worker logs. */
 function describeError(error: unknown): { code: string; message: string } {
+  // The key, credits, spend limit or model: nothing the visitor does will fix it (alerts.ts tells the owner)
+  if (coachProblem(error)) return { code: "unavailable", message: "Coach is unavailable right now. Please try again later." };
   if (error instanceof Anthropic.RateLimitError) {
     return { code: "busy", message: "Coach is busy right now. Try again in a minute." };
   }
-  if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
-    return { code: "config", message: "Coach isn't configured correctly. The site owner has been notified in the logs." };
-  }
   if (error instanceof Anthropic.BadRequestError) {
-    // An account problem (e.g. no API credits) also comes back as a 400, but a new chat won't fix it
-    if (/credit balance|billing/i.test(error.message)) {
-      return { code: "unavailable", message: "Coach is unavailable right now. Please try again later." };
-    }
     return { code: "bad_request", message: "Coach couldn't process this conversation. Start a new chat and try again." };
   }
   if (error instanceof Anthropic.InternalServerError || error instanceof Anthropic.APIConnectionError) {
