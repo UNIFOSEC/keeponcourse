@@ -6,6 +6,7 @@ import { checkIn } from "./checkIn";
 import { h, setChildren } from "./dom";
 import { icon } from "./icons";
 import { linkChips, openMaterials } from "./materials";
+import { quizChip } from "./quizDialog";
 import { toast } from "./toast";
 
 /**
@@ -113,9 +114,10 @@ function createFocus(app: App) {
     materials.hidden = !module;
     if (!c || !module) return;
     const has = hasMaterials(module);
+    const quiz = quizChip(c, index);
     setChildren(
       materials,
-      module.links && h("div", { class: "materials" }, linkChips(module)),
+      (quiz || module.links) && h("div", { class: "materials" }, quiz, linkChips(module)),
       module.notes && h("p", { class: "focus-notes", attrs: { tabindex: 0, role: "region", "aria-label": "Your notes" } }, module.notes),
       h(
         "button",

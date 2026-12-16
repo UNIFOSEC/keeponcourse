@@ -7,7 +7,7 @@ import { h, type Child } from "../ui/dom";
  * data handling changes, and update EFFECTIVE when you do.
  */
 
-const EFFECTIVE = "December 15, 2026";
+const EFFECTIVE = "December 16, 2026";
 const CONTACT_URL = "https://unifosec.github.io/#contact";
 /** Cookie-free visitor counts, only when a Cloudflare Web Analytics token is configured (see vite.config.ts) */
 const WEB_ANALYTICS = Boolean((import.meta.env.VITE_CF_ANALYTICS_TOKEN ?? "").trim());
@@ -61,6 +61,9 @@ export function createPrivacy(_ctx: Ctx): View {
       "Coach (AI assistant) and syllabus import",
       p(
         "When you chat with Coach or import a syllabus, your message, your course list (names, descriptions, dates, statuses and a short summary of any study plan), and any syllabus text or PDF you provide are sent through our server to Anthropic's Claude API to generate a reply. The links and notes on your modules aren't sent.",
+      ),
+      p(
+        "When you start a quiz, the course's name and description, the titles and summaries of the modules it covers, the exam's name if it's for an exam, and the questions you were just asked (so you get new ones) are sent the same way. Your notes on those modules are sent only if you tick \"Use my notes too\" for that quiz. Quizzes and your answers stay in your browser tab; we don't store them. If you save missed questions to your notes, they're kept with your notes.",
       ),
       list(
         "We don't keep chat transcripts on our servers. Your current conversation is kept in your browser tab and cleared when you start a new chat or close the tab.",
@@ -178,7 +181,7 @@ export function createTerms(_ctx: Ctx): View {
     section(
       "Coach and study plans",
       p(
-        "Coach is an AI assistant. It can make mistakes, and its suggestions, explanations, schedules and time estimates are not professional, academic or medical advice. Check anything important against your course materials. You're responsible for the changes you ask Coach to make, and every change can be undone.",
+        "Coach is an AI assistant. It can make mistakes, and its suggestions, explanations, quiz questions and answers, schedules and time estimates are not professional, academic or medical advice. Check anything important against your course materials. You're responsible for the changes you ask Coach to make, and every change can be undone.",
       ),
     ),
 

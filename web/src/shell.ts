@@ -16,6 +16,7 @@ import { initDue } from "./ui/dueDialog";
 import { initFocus } from "./ui/focusTimer";
 import { initMaterials } from "./ui/materials";
 import { initMoveSession } from "./ui/moveSession";
+import { initQuiz } from "./ui/quizDialog";
 import { initReminderActions } from "./ui/reminderActions";
 import { createTimeOffDialog } from "./ui/timeOffDialog";
 import { createPartnerDialog } from "./ui/partnerDialog";
@@ -173,6 +174,7 @@ export function mountShell(root: HTMLElement, app: App): void {
   initMoveSession(app);
   initMaterials(app);
   initDue(app);
+  initQuiz(app, coach);
   initReminderActions(app);
 
   function renderSource() {

@@ -17,6 +17,7 @@ import { handlePartnerInvite } from "./invite";
 import { handleDigestTest, handleUnsubscribe, matchUnsubscribePath, runWeeklyDigest } from "./digest";
 import { planFromSyllabus, validatePlanRequest } from "./planner";
 import { SYSTEM_PROMPT, TOOLS } from "./prompt";
+import { validateQuizRequest, writeQuiz } from "./quiz";
 import { handleReminderEmailTest, runReminderEmails } from "./reminderEmail";
 import { handlePushKey, handlePushTest, runReminders, type RemindersEnv } from "./reminders";
 import { accountStats, anonHistory, estimateCost, rollUpAnon, StatsError, type TokenCounts } from "./stats";
@@ -113,7 +114,8 @@ export default {
       }
     }
 
-    if (url.pathname === "/plan") return handlePlan(request, env, origin, cors, ctx);
+    if (url.pathname === "/plan") return handleStructured(PLAN, request, env, origin, cors, ctx);
+    if (url.pathname === "/quiz") return handleStructured(QUIZ, request, env, origin, cors, ctx);
 
     // Usage statistics, for the site owner only (the database checks who's asking)
     if (url.pathname === "/stats" && request.method === "GET") {
@@ -255,10 +257,36 @@ async function handleStats(request: Request, env: Env, cors: Record<string, stri
 }
 
 
-const MAX_PLAN_BYTES = 6 * 1024 * 1024; // a 4 MB PDF is ~5.4 MB as base64
+/** An endpoint that asks Claude once for structured output and returns it as JSON. */
+interface StructuredTask<T> {
+  maxBytes: number;
+  tooLarge: string;
+  validate(body: unknown): T;
+  run(client: Anthropic, modelId: string, input: T, onUsage: (usage: Anthropic.Usage) => void): Promise<Record<string, unknown>>;
+  /** Code for input that was valid but that Claude couldn't work with */
+  failedCode: string;
+}
 
-/** POST /plan: syllabus text or PDF → course outline (one message from the daily allowance). */
-async function handlePlan(request: Request, env: Env, origin: string | null, cors: Record<string, string>, ctx: ExecutionContext): Promise<Response> {
+/** POST /plan: syllabus text or PDF → course outline. */
+const PLAN: StructuredTask<ReturnType<typeof validatePlanRequest>> = {
+  maxBytes: 6 * 1024 * 1024, // a 4 MB PDF is ~5.4 MB as base64
+  tooLarge: "That file is too large. Use a PDF under 4 MB.",
+  validate: validatePlanRequest,
+  run: async (client, modelId, input, onUsage) => ({ plan: await planFromSyllabus(client, modelId, input, onUsage) }),
+  failedCode: "unplannable",
+};
+
+/** POST /quiz: a module, or everything before an exam → review questions. */
+const QUIZ: StructuredTask<ReturnType<typeof validateQuizRequest>> = {
+  maxBytes: MAX_BODY_BYTES,
+  tooLarge: "That's too much for one quiz. Try without your notes.",
+  validate: validateQuizRequest,
+  run: async (client, modelId, input, onUsage) => ({ questions: await writeQuiz(client, modelId, input, onUsage) }),
+  failedCode: "unquizzable",
+};
+
+/** Runs a structured task. Uses one message from the daily allowance, counted once the request is known to be valid. */
+async function handleStructured<T>(task: StructuredTask<T>, request: Request, env: Env, origin: string | null, cors: Record<string, string>, ctx: ExecutionContext): Promise<Response> {
   if (request.method !== "POST") return json({ error: "Use POST" }, 405, cors);
   if (!origin) return json({ error: "This origin isn't allowed to use Coach.", code: "forbidden" }, 403);
   if (!env.ANTHROPIC_API_KEY) return json({ error: "Coach isn't configured yet.", code: "config" }, 503, cors);
@@ -270,15 +298,15 @@ async function handlePlan(request: Request, env: Env, origin: string | null, cor
   if (!(request.headers.get("Content-Type") ?? "").includes("application/json")) {
     return json({ error: "Send JSON.", code: "bad_request" }, 415, cors);
   }
-  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_PLAN_BYTES) {
-    return json({ error: "That file is too large. Use a PDF under 4 MB.", code: "too_large" }, 413, cors);
+  if (Number(request.headers.get("Content-Length") ?? 0) > task.maxBytes) {
+    return json({ error: task.tooLarge, code: "too_large" }, 413, cors);
   }
 
-  let input;
+  let input: T;
   try {
     const text = await request.text();
-    if (text.length > MAX_PLAN_BYTES) throw new RequestError("That file is too large. Use a PDF under 4 MB.");
-    input = validatePlanRequest(JSON.parse(text));
+    if (text.length > task.maxBytes) throw new RequestError(task.tooLarge);
+    input = task.validate(JSON.parse(text));
   } catch (error) {
     const message = error instanceof RequestError ? error.message : "The request wasn't valid JSON.";
     return json({ error: message, code: "bad_request" }, 400, cors);
@@ -294,13 +322,13 @@ async function handlePlan(request: Request, env: Env, origin: string | null, cor
   try {
     const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, baseURL: env.ANTHROPIC_BASE_URL || undefined, maxRetries: 1 });
     const token = usage.signedIn ? bearerToken(request) : null;
-    const plan = await planFromSyllabus(client, model(env), input, (used) => {
+    const result = await task.run(client, model(env), input, (used) => {
       if (token) ctx.waitUntil(recordTokens(env, token, tokensOf(used)));
     });
-    return json({ plan }, 200, { ...cors, ...usageHeaders(usage) });
+    return json(result, 200, { ...cors, ...usageHeaders(usage) });
   } catch (error) {
-    if (error instanceof RequestError) return json({ error: error.message, code: "unplannable" }, 422, { ...cors, ...usageHeaders(usage) });
-    console.error("Plan request failed:", error);
+    if (error instanceof RequestError) return json({ error: error.message, code: task.failedCode }, 422, { ...cors, ...usageHeaders(usage) });
+    console.error(`${new URL(request.url).pathname} request failed:`, error);
     const { code, message } = describeError(error);
     return json({ error: message, code }, 502, { ...cors, ...usageHeaders(usage) });
   }

@@ -87,7 +87,7 @@ export function createOverview(ctx: Ctx): View {
         h(
           "p",
           {},
-          "Whatever you're learning, KeepOnCourse helps you finish it: plan your study time, track progress and deadlines, and ask Coach, your AI study coach, when you're stuck or falling behind. Your courses are saved in this browser only, and are sent out only when you chat with Coach.",
+          "Whatever you're learning, KeepOnCourse helps you finish it: plan your study time, track progress and deadlines, and ask Coach, your AI study coach, when you're stuck or falling behind. Your courses are saved in this browser only, and are sent out only when you use Coach.",
         ),
         h(
           "div",

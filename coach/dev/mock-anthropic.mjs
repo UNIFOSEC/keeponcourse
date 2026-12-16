@@ -156,6 +156,27 @@ function planReply(body) {
   };
 }
 
+/** Scripted answer for the /quiz endpoint: five questions, spread over the topics. */
+function quizReply(body) {
+  const text = body.messages[0].content[0].text;
+  const { topics } = JSON.parse(text.slice(text.indexOf("\n") + 1, text.indexOf("\n</quiz_material>")));
+  const questions = Array.from({ length: 5 }, (_, i) => {
+    const topic = topics[i % topics.length];
+    return {
+      topic: topic.number,
+      question: `Mock question ${i + 1} about ${topic.title}?`,
+      correct: "The right answer",
+      wrong: ["A wrong answer", "Another wrong answer", "One more wrong answer"],
+      explanation: "This is a scripted quiz, not real AI.",
+    };
+  });
+  return {
+    id: `msg_mock_quiz_${++counter}`, type: "message", role: "assistant", model: body.model,
+    content: [{ type: "text", text: JSON.stringify({ questions }) }],
+    stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 700, output_tokens: 900 },
+  };
+}
+
 async function streamReply(res, body) {
   const { blocks, stop_reason } = script(body.messages);
   const sse = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`);
@@ -214,12 +235,12 @@ http
       received.push({ headers: { "anthropic-beta": req.headers["anthropic-beta"], credential: credential ? "(set)" : "(missing)" }, body });
       if (!body.stream && body.output_config?.format?.type === "json_schema") {
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify(planReply(body)));
+        res.end(JSON.stringify(body.output_config.format.schema.properties.questions ? quizReply(body) : planReply(body)));
         return;
       }
       if (!body.stream) {
         res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "mock supports streaming, or structured output for /plan" } }));
+        res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "mock supports streaming, or structured output for /plan and /quiz" } }));
         return;
       }
       streamReply(res, body).catch((error) => {

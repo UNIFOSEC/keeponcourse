@@ -2,6 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { errorMessage, type App } from "../app";
 import { todayISO } from "../dates";
 import { dueItems, finishDate, isDueAhead, isOpen, missedSessions, nextSession, progress, sessionTime } from "../plan";
+import type { QuizQuestion, QuizRequest } from "../quiz";
 import { runTool, undoAction, type CoachAction } from "./tools";
 
 type MessageParam = Anthropic.Beta.BetaMessageParam;
@@ -146,18 +147,30 @@ export class CoachSession {
    * estimates). Uses one message from today's allowance.
    */
   async outline(input: { text?: string; pdfBase64?: string; nameHint?: string }): Promise<SyllabusOutline> {
+    const { plan } = await this.generate<{ plan: SyllabusOutline }>("/plan", "plan", { text: input.text, pdf_base64: input.pdfBase64, name_hint: input.nameHint });
+    return plan;
+  }
+
+  /** Five review questions on a module or an exam. Uses one message from today's allowance. */
+  async quiz(request: QuizRequest): Promise<QuizQuestion[]> {
+    const { questions } = await this.generate<{ questions: QuizQuestion[] }>("/quiz", "questions", request);
+    return questions;
+  }
+
+  /** One structured (not chat) answer from Coach; `field` is what a complete one has. */
+  private async generate<T extends object>(path: string, field: keyof T, input: object): Promise<T> {
     if (!this.configured) throw new CoachError("Coach isn't connected in this build.", "config");
     let response: Response;
     try {
-      response = await this.fetchWithAuth("/plan", {
+      response = await this.fetchWithAuth(path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: input.text, pdf_base64: input.pdfBase64, name_hint: input.nameHint }),
+        body: JSON.stringify(input),
       });
     } catch {
       throw new CoachError("Can't reach Coach right now. Check your connection and try again.", "network");
     }
-    let body: { plan?: SyllabusOutline; error?: string; code?: string } | null = null;
+    let body: (Partial<T> & { error?: string; code?: string }) | null = null;
     try {
       body = await response.json();
     } catch {
@@ -168,10 +181,10 @@ export class CoachSession {
       this.usage = { limit: this.usage?.limit ?? 0, remaining: 0, signedIn: this.app.account.signedIn };
     }
     this.emit();
-    if (!response.ok || !body?.plan) {
+    if (!response.ok || !body?.[field]) {
       throw new CoachError(body?.error ?? `Coach request failed (HTTP ${response.status}).`, body?.code);
     }
-    return body.plan;
+    return body as T;
   }
 
   /** Usage statistics for the site owner (the proxy and database refuse anyone else). */

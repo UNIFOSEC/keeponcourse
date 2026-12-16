@@ -8,6 +8,7 @@ import { cx, h, setChildren } from "./dom";
 import { dueRow, openDue } from "./dueDialog";
 import { icon } from "./icons";
 import { materialChips, openMaterials } from "./materials";
+import { canQuiz, openQuiz } from "./quizDialog";
 import { toast } from "./toast";
 
 /**
@@ -135,6 +136,7 @@ export function createPlanSection(app: App, { planCourse, catchUp }: { planCours
             { class: cx(module.done && "is-done") },
             box,
             h("label", { attrs: { for: `plan-mod-${index}` } }, h("span", {}, module.title), h("span", { class: "muted" }, `${module.hours} h`)),
+            canQuiz(course, index) && quizButton(course, module, index),
             materialsButton(course, module, index),
             materialChips(course, index),
           );
@@ -185,6 +187,17 @@ export function createPlanSection(app: App, { planCourse, catchUp }: { planCours
       ),
     );
   }
+
+  const quizButton = (course: Course, module: PlanModule, index: number) =>
+    h(
+      "button",
+      {
+        class: "icon-btn plan-materials-btn plan-quiz-btn",
+        attrs: { type: "button", id: `plan-quiz-${index}`, title: "Quiz me", "aria-label": `Quiz me on "${module.title}"` },
+        on: { click: () => openQuiz(course, index) },
+      },
+      icon("sparkles", 15),
+    );
 
   const materialsButton = (course: Course, module: PlanModule, index: number) =>
     h(

@@ -3,6 +3,7 @@ import { hasMaterials, linkLabel, materialsFit, normalizeUrl, PLAN_LIMITS, setMa
 import type { Course } from "../types";
 import { h, setChildren } from "./dom";
 import { icon } from "./icons";
+import { quizChip } from "./quizDialog";
 import { toast } from "./toast";
 
 /**
@@ -37,13 +38,16 @@ export function linkChips(module: PlanModule): HTMLElement[] {
   );
 }
 
-/** A module's links, and a Notes button when it has notes. Nothing when it has neither. */
+/** A module's links, a Notes button when it has notes, and Quiz me on exam reviews. Nothing when there's none of these. */
 export function materialChips(course: Course, index: number): HTMLElement | null {
   const module = course.plan?.modules[index];
-  if (!module || !hasMaterials(module)) return null;
+  if (!module) return null;
+  const quiz = quizChip(course, index);
+  if (!quiz && !hasMaterials(module)) return null;
   return h(
     "div",
     { class: "materials" },
+    quiz,
     linkChips(module),
     module.notes &&
       h(
