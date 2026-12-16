@@ -12,6 +12,7 @@ import { icon, logo, type IconName } from "./ui/icons";
 import { createImportDialog } from "./ui/importDialog";
 import { createCatchUpDialog } from "./ui/catchUpDialog";
 import { createFeedbackDialog } from "./ui/feedbackDialog";
+import { initDue } from "./ui/dueDialog";
 import { initFocus } from "./ui/focusTimer";
 import { initMaterials } from "./ui/materials";
 import { initMoveSession } from "./ui/moveSession";
@@ -171,6 +172,7 @@ export function mountShell(root: HTMLElement, app: App): void {
   initFocus(app);
   initMoveSession(app);
   initMaterials(app);
+  initDue(app);
   initReminderActions(app);
 
   function renderSource() {

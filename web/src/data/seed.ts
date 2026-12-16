@@ -1,5 +1,5 @@
 import { addDays, timestamp, todayISO } from "../dates";
-import { schedule, weekStart, type StudyPlan } from "../plan";
+import { reviewTitle, schedule, weekStart, type StudyPlan } from "../plan";
 import type { Course, Status } from "../types";
 
 type SeedRow = [name: string, description: string, dueInDays: number, status: Status, addedDaysAgo: number];
@@ -30,6 +30,8 @@ function spanishPlan(today: string): StudyPlan {
     { title: "Travel conversations", summary: "Directions, restaurants, hotels and small talk.", hours: 2, done: false },
     { title: "Review and speaking test", summary: "Put it together in a recorded five-minute conversation.", hours: 2, done: false },
   ];
+  const test = { kind: "exam" as const, title: "Speaking test", date: addDays(today, 12), time: "10:00" };
+  modules.push({ title: reviewTitle(test), summary: "", hours: 1, done: false, due: test });
   const startDate = addDays(weekStart(today), -14);
   const sessions = schedule(modules, { startDate, days: [1, 3, 5], sessionMinutes: 60 });
   const past = sessions.filter((s) => s.date < today);

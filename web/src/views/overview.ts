@@ -1,6 +1,7 @@
-import { dueInfo, formatLongToday, formatTime, greeting, isOverdue, todayISO } from "../dates";
+import { addDays, dueInfo, formatLongToday, formatTime, greeting, isOverdue, todayISO } from "../dates";
 import { formatMinutes, isDayOff, missedSessions, sessionTime, sharedDaysOff, studyStreak, weekProgress } from "../plan";
 import { checkInControls } from "../ui/checkIn";
+import { dueAhead, dueRow } from "../ui/dueDialog";
 import { materialChips } from "../ui/materials";
 import { gettingStartedCard } from "../ui/gettingStarted";
 import { ago, namesList } from "../ui/partnerDialog";
@@ -167,7 +168,9 @@ export function createOverview(ctx: Ctx): View {
     const plans = courses.filter((c) => c.plan).map((c) => c.plan!);
     const week = weekProgress(plans, today);
     const streak = studyStreak(plans, today);
-    if (!todays.length && !behind.length && week.total === 0) return null;
+    // Two weeks ahead is soon enough to think about an exam
+    const dues = dueAhead(courses, today).filter((d) => d.due.date <= addDays(today, 14));
+    if (!todays.length && !behind.length && !dues.length && week.total === 0) return null;
 
     return h(
       "section",
@@ -223,6 +226,7 @@ export function createOverview(ctx: Ctx): View {
             ),
           ),
         ),
+      dues.length > 0 && h("div", { class: "study-dues" }, h("h3", {}, "Coming up"), h("ul", { class: "due-list" }, dues.slice(0, 4).map((d) => dueRow(ctx.app, d.course, d, { showCourse: true })))),
       partnerRow(),
     );
   }

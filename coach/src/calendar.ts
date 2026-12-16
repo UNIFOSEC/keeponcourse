@@ -24,7 +24,7 @@ interface FeedRow {
     start_time?: string;
     day_times?: Record<string, string>;
     session_minutes?: number;
-    modules?: { title?: string; summary?: string; done?: boolean }[];
+    modules?: { title?: string; summary?: string; done?: boolean; due?: { kind?: unknown; title?: unknown; date?: unknown; time?: unknown } }[];
     sessions?: { date?: string; module?: number; minutes?: number; status?: string; time?: string }[];
   };
 }
@@ -119,6 +119,23 @@ export function buildFeed(rows: FeedRow[], now = new Date()): string {
     const plan = row.plan ?? {};
     const modules = Array.isArray(plan.modules) ? plan.modules : [];
     const sessions = Array.isArray(plan.sessions) ? plan.sessions.slice(0, 400) : [];
+    modules.forEach((m, index) => {
+      const due = m?.due;
+      if (!due || typeof due.date !== "string" || !DATE.test(due.date) || due.date < from) return;
+      const course = String(row.course_name ?? "Course").slice(0, 100);
+      const day = due.date.replace(/-/g, "");
+      const timed = typeof due.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(due.time) ? due.time : null;
+      const nextDay = new Date(Date.parse(`${due.date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10).replace(/-/g, "");
+      lines.push(
+        "BEGIN:VEVENT",
+        `UID:koc-${row.course_id}-due-${index}-${day}@keeponcourse`,
+        `DTSTAMP:${stamp}`,
+        ...(timed ? [`DTSTART:${icsStamp(zonedToUtc(due.date, timed, timeZone))}`, "DURATION:PT1H"] : [`DTSTART;VALUE=DATE:${day}`, `DTEND;VALUE=DATE:${nextDay}`]),
+        `SUMMARY:${escapeText(`${due.kind === "deadline" ? "Due" : "Exam"}: ${course} · ${String(due.title ?? "").slice(0, 60)}`)}`,
+        "END:VEVENT",
+      );
+    });
+    const material = modules.filter((m) => !m?.due);
     sessions.forEach((session, index) => {
       const module = typeof session.module === "number" ? modules[session.module] : undefined;
       if (!module || typeof session.date !== "string" || !DATE.test(session.date) || session.date < from) return;
@@ -135,7 +152,7 @@ export function buildFeed(rows: FeedRow[], now = new Date()): string {
         `DTSTART:${icsStamp(zonedToUtc(session.date, sessionTime(plan, { date: session.date, time: session.time }), timeZone))}`,
         `DURATION:PT${minutes}M`,
         `SUMMARY:${escapeText(`Study: ${course} · ${title}`)}`,
-        `DESCRIPTION:${escapeText(`Module ${(session.module as number) + 1} of ${modules.length}: ${title}\n${String(module.summary ?? "").slice(0, 200)}\n\nFrom your KeepOnCourse study plan.`)}`,
+        `DESCRIPTION:${escapeText(`${module.due ? "" : `Module ${material.indexOf(module) + 1} of ${material.length}: `}${title}\n${String(module.summary ?? "").slice(0, 200)}\n\nFrom your KeepOnCourse study plan.`)}`,
         "BEGIN:VALARM",
         "TRIGGER:-PT10M",
         "ACTION:DISPLAY",

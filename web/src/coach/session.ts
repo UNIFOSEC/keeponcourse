@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { errorMessage, type App } from "../app";
 import { todayISO } from "../dates";
-import { finishDate, missedSessions, nextSession, progress, sessionTime } from "../plan";
+import { dueItems, finishDate, isDueAhead, isOpen, missedSessions, nextSession, progress, sessionTime } from "../plan";
 import { runTool, undoAction, type CoachAction } from "./tools";
 
 type MessageParam = Anthropic.Beta.BetaMessageParam;
@@ -78,7 +78,7 @@ function snapshot(app: App): string {
       ? {
           study_plan: {
             modules_done: progress(plan).done,
-            modules_total: plan.modules.length,
+            modules_total: progress(plan).total,
             next_module: plan.modules.find((m) => !m.done)?.title ?? null,
             next_session: next?.date ?? null,
             next_session_time: next ? sessionTime(plan, next) : null,
@@ -86,6 +86,9 @@ function snapshot(app: App): string {
             missed_sessions: missedSessions(plan).length,
             study_days: plan.days,
             session_minutes: plan.session_minutes,
+            exams_and_deadlines: dueItems(plan)
+              .filter((d) => isDueAhead(d))
+              .map(({ index, due }) => ({ type: due.kind, title: due.title, date: due.date, ...(due.time ? { time: due.time } : {}), sessions_planned: plan.sessions.filter((s) => s.module === index && isOpen(plan, s)).length })),
             ...(plan.days_off ? { days_off: plan.days_off.filter((r) => r.end >= todayISO()) } : {}),
           },
         }

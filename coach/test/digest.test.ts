@@ -92,6 +92,21 @@ describe("buildDigest", () => {
     expect(email.text).toContain("2 missed sessions");
   });
 
+  it("lists exams and deadlines up to two weeks ahead, and forgets reviews missed before an exam that's over", () => {
+    const u = user();
+    const plan = (u.courses as { plan: { modules: unknown[]; sessions: unknown[] } }[])[0].plan;
+    const due = (kind: string, title: string, date: unknown, extra = {}) => ({ title: `Review for ${title}`, done: false, due: { kind, title, date, ...extra } });
+    plan.modules.push(due("exam", "<Midterm>", "2026-11-19", { time: "09:30" }), due("deadline", "Essay", "2026-11-13"), due("exam", "Old", "2026-11-12"), due("exam", "Far", "2026-12-20"), due("exam", "Bad", 5));
+    plan.sessions.push({ date: "2026-11-10", module: 4, minutes: 60 });
+    const email = buildDigest(u, { now: NOW })!;
+    expect(email.subject).toBe("Your study week: 2 sessions · 1 to catch up");
+    expect(email.text).toMatch(/Due: Essay, Fri, Nov 13 \(late\)\n  Exam: <Midterm>, Thu, Nov 19 at 9:30 AM/);
+    expect(email.text).not.toMatch(/Old|Far|Bad/);
+    expect(email.html).toContain("Exam: &lt;Midterm&gt;, Thu, Nov 19 at 9:30 AM");
+    plan.sessions = [];
+    expect(buildDigest(u, { now: NOW })!.subject).toBe("Your study week: Due: Essay, Fri, Nov 13 (late)");
+  });
+
   it("survives malformed plans", () => {
     const broken = user({ courses: [{ name: "X", target_date: "nope", status: "In Progress", plan: { sessions: [{ date: "bad", module: 9 }], modules: "x" } }] });
     expect(() => buildDigest(broken, { now: NOW, sample: true })).not.toThrow();

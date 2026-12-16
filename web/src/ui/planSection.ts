@@ -1,10 +1,11 @@
 import { errorMessage, type App } from "../app";
 import { formatDate, formatTime } from "../dates";
 import { downloadIcs } from "../ics";
-import { hasMaterials, missedSessions, nextSession, progress, sessionProgress, sessionTime, type StudyPlan } from "../plan";
+import { dueItems, hasMaterials, missedSessions, nextSession, progress, sessionProgress, sessionTime, type PlanModule, type StudyPlan } from "../plan";
 import type { Course } from "../types";
 import { checkInControls } from "./checkIn";
 import { cx, h, setChildren } from "./dom";
+import { dueRow, openDue } from "./dueDialog";
 import { icon } from "./icons";
 import { materialChips, openMaterials } from "./materials";
 import { toast } from "./toast";
@@ -79,6 +80,7 @@ export function createPlanSection(app: App, { planCourse, catchUp }: { planCours
     const next = nextSession(plan);
     const missed = missedSessions(plan).length;
     const sessions = sessionProgress(plan);
+    const dues = dueItems(plan);
     const bar = h("div", { class: "progress-bar", attrs: { role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": pct, "aria-label": "Modules completed" } });
     const fill = h("span", {});
     fill.style.width = `${pct}%`;
@@ -123,6 +125,7 @@ export function createPlanSection(app: App, { planCourse, catchUp }: { planCours
         "ul",
         { class: "plan-checklist" },
         plan.modules.map((module, index) => {
+          if (module.due) return null;
           const box = h("input", {
             attrs: { type: "checkbox", id: `plan-mod-${index}`, checked: module.done },
             on: { change: () => toggle(course, plan, index, box.checked) },
@@ -132,19 +135,20 @@ export function createPlanSection(app: App, { planCourse, catchUp }: { planCours
             { class: cx(module.done && "is-done") },
             box,
             h("label", { attrs: { for: `plan-mod-${index}` } }, h("span", {}, module.title), h("span", { class: "muted" }, `${module.hours} h`)),
-            h(
-              "button",
-              {
-                class: "icon-btn plan-materials-btn",
-                attrs: { type: "button", id: `plan-materials-${index}`, title: "Links and notes", "aria-label": `${hasMaterials(module) ? "Edit" : "Add"} links and notes for "${module.title}"` },
-                on: { click: () => openMaterials(course, index) },
-              },
-              icon(hasMaterials(module) ? "pencil" : "link", 15),
-            ),
+            materialsButton(course, module, index),
             materialChips(course, index),
           );
         }),
       ),
+      h(
+        "div",
+        { class: "plan-section-top" },
+        h("h4", { class: "plan-dues-heading" }, "Exams and deadlines"),
+        h("button", { class: "btn btn-ghost btn-sm", attrs: { type: "button", "aria-label": "Add an exam or deadline" }, on: { click: () => openDue(course) } }, icon("plus", 15), h("span", {}, "Add")),
+      ),
+      dues.length > 0
+        ? h("ul", { class: "due-list" }, dues.map((item) => dueRow(app, course, item, { extra: [materialsButton(course, item.module, item.index), materialChips(course, item.index)] })))
+        : h("p", { class: "muted plan-dues-empty" }, "Add an exam to get review sessions right before it."),
       h(
         "div",
         { class: "row-gap" },
@@ -182,12 +186,23 @@ export function createPlanSection(app: App, { planCourse, catchUp }: { planCours
     );
   }
 
+  const materialsButton = (course: Course, module: PlanModule, index: number) =>
+    h(
+      "button",
+      {
+        class: "icon-btn plan-materials-btn",
+        attrs: { type: "button", id: `plan-materials-${index}`, title: "Links and notes", "aria-label": `${hasMaterials(module) ? "Edit" : "Add"} links and notes for "${module.due?.title ?? module.title}"` },
+        on: { click: () => openMaterials(course, index) },
+      },
+      icon(hasMaterials(module) ? "pencil" : "link", 15),
+    );
+
   async function toggle(course: Course, plan: StudyPlan, index: number, checked: boolean) {
     const updated: StudyPlan = { ...plan, modules: plan.modules.map((m, i) => (i === index ? { ...m, done: checked } : m)) };
     saving = true;
     try {
       const saved = await app.update(course.id, { plan: updated });
-      const finished = saved.plan && progress(saved.plan).done === saved.plan.modules.length;
+      const finished = saved.plan?.modules.every((m) => m.done);
       if (finished && saved.status !== "Completed") {
         toast("Every module is done!", {
           tone: "success",

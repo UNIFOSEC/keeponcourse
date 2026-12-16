@@ -45,7 +45,7 @@ export function createPrivacy(_ctx: Ctx): View {
       p("We store:"),
       list(
         "Your email address, used only to send you sign-in links and codes, and any emails you turn on. There's no password.",
-        "Your courses and study plans (names, descriptions, dates, statuses, modules, the links and notes you add to them, scheduled sessions and time off).",
+        "Your courses and study plans (names, descriptions, dates, statuses, modules, the links and notes you add to them, exams and deadlines, scheduled sessions and time off).",
         "If you turn on calendar sync: a private calendar link and your time zone.",
         "If you turn on the weekly check-in email: that setting, your time zone, and when it was last sent.",
         "If you turn on session reminders: for each device, the address and keys its browser's notification service gives us to reach it, how early you want to be reminded, and your time zone. We also note which reminders were sent, for two days, so you don't get one twice.",
@@ -124,7 +124,7 @@ export function createPrivacy(_ctx: Ctx): View {
     section(
       "Calendar sync",
       p(
-        "If you subscribe to your study plan in a calendar app, that app fetches a private link that contains your course names, module titles and session times. Anyone who has the link can see those. You can reset the link at any time on the Calendar page, which stops the old one from working.",
+        "If you subscribe to your study plan in a calendar app, that app fetches a private link that contains your course names, module titles, session times, and exams and deadlines. Anyone who has the link can see those. You can reset the link at any time on the Calendar page, which stops the old one from working.",
       ),
     ),
 

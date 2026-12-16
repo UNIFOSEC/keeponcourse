@@ -17,6 +17,19 @@ export interface PlanModule {
   links?: ModuleLink[];
   /** The learner's own notes, plain text */
   notes?: string;
+  /**
+   * Set when this isn't course material but an exam or a deadline: its
+   * sessions are the reviews (or the work) before that date. These come after
+   * the course's own modules.
+   */
+  due?: DueDate;
+}
+
+export interface DueDate {
+  kind: "exam" | "deadline";
+  title: string;
+  date: string; // YYYY-MM-DD
+  time?: string; // "HH:MM"
 }
 
 export interface ModuleLink {
@@ -66,7 +79,7 @@ export interface ScheduleOptions {
   daysOff?: DaysOff[];
 }
 
-export const PLAN_LIMITS = { modules: 25, sessions: 400, hours: 60, daysOff: 20, daysOffLength: 366, links: 5, url: 500, linkTitle: 80, notes: 2000 } as const;
+export const PLAN_LIMITS = { modules: 25, sessions: 400, hours: 60, daysOff: 20, daysOffLength: 366, due: 10, dueTitle: 60, dueSessions: 8, links: 5, url: 500, linkTitle: 80, notes: 2000 } as const;
 export const SESSION_LENGTHS = [30, 45, 60, 90, 120] as const;
 export const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
@@ -90,10 +103,45 @@ export const isOpen = (plan: Pick<StudyPlan, "modules">, s: PlanSession) => !s.s
 
 export const isDayOff = (daysOff: DaysOff[] | undefined, date: string) => (daysOff ?? []).some((r) => date >= r.start && date <= r.end);
 
-/** Lays modules out as sessions, in order, on the chosen weekdays. */
-export function schedule(modules: Pick<PlanModule, "hours">[], options: ScheduleOptions): PlanSession[] {
-  const counts = modules.map((m) => Math.max(1, Math.ceil((m.hours * 60) / options.sessionMinutes)));
-  return layOut(counts, options);
+/** Lays modules out as sessions, in order, on the chosen weekdays, around the reviews before each exam or deadline. */
+export function schedule(modules: (Pick<PlanModule, "hours"> & Partial<Pick<PlanModule, "due" | "done">>)[], options: ScheduleOptions): PlanSession[] {
+  const counts = modules.map((m) => {
+    const n = Math.ceil((m.hours * 60) / options.sessionMinutes);
+    return m.due ? (m.done ? 0 : n) : Math.max(1, n);
+  });
+  return arrange(modules, counts, options);
+}
+
+/** Reviews first, on the last free days before their date; then everything else around them. */
+function arrange(modules: Partial<Pick<PlanModule, "due">>[], counts: number[], options: ScheduleOptions, limit: number = PLAN_LIMITS.sessions, busy = new Set<string>()): PlanSession[] {
+  const taken = new Set(busy);
+  const wanted = modules.flatMap((m, module) => (m.due && counts[module] > 0 ? [{ module, due: m.due, count: counts[module] }] : []));
+  const reviews = placeReviews(wanted, options, options.startDate, taken).slice(0, limit);
+  const material = layOut(counts.map((n, i) => (modules[i].due ? 0 : n)), options, limit - reviews.length, taken);
+  return [...material, ...reviews].sort((a, b) => a.date.localeCompare(b.date) || a.module - b.module);
+}
+
+/**
+ * Picks days for review sessions: the last study days before the date, the
+ * soonest exam first. Work on a deadline that's here or past starts as soon
+ * as possible instead. May return fewer than asked when they don't all fit.
+ * Adds the days it picks to `taken`.
+ */
+function placeReviews(wanted: { module: number; due: DueDate; count: number }[], { days, daysOff, sessionMinutes }: Pick<ScheduleOptions, "days" | "daysOff" | "sessionMinutes">, from: string, taken: Set<string>): PlanSession[] {
+  const out: PlanSession[] = [];
+  if (!days.length) return out;
+  for (const { module, due, count } of [...wanted].sort((a, b) => a.due.date.localeCompare(b.due.date) || a.module - b.module)) {
+    const late = due.kind === "deadline" && due.date <= from;
+    const step = late ? 1 : -1;
+    let left = Math.min(count, PLAN_LIMITS.sessions);
+    for (let date = late ? from : addDays(due.date, -1); left > 0 && date >= from; date = addDays(date, step)) {
+      if (!days.includes(weekday(date)) || isDayOff(daysOff, date) || taken.has(date)) continue;
+      taken.add(date);
+      out.push({ date, minutes: sessionMinutes, module });
+      left--;
+    }
+  }
+  return out;
 }
 
 /** Places counts[i] sessions of module i, modules in order, skipping busy dates and days off. */
@@ -125,9 +173,12 @@ export function totalHours(modules: Pick<PlanModule, "hours">[]): number {
   return modules.reduce((sum, m) => sum + m.hours, 0);
 }
 
+/** The course's own modules, without exams and deadlines. */
+export const courseModules = (plan: Pick<StudyPlan, "modules">) => plan.modules.filter((m) => !m.due);
+
 export function progress(plan: StudyPlan): { done: number; total: number; pct: number } {
-  const total = plan.modules.length;
-  const done = plan.modules.filter((m) => m.done).length;
+  const total = courseModules(plan).length;
+  const done = courseModules(plan).filter((m) => m.done).length;
   return { done, total, pct: total ? Math.round((done / total) * 100) : 0 };
 }
 
@@ -202,7 +253,8 @@ export function sessionProgress(plan: Pick<StudyPlan, "sessions">): { done: numb
 
 /**
  * Checks a session in (done or skipped) or clears its check-in. Marking the
- * last open session of a module done also marks the module done.
+ * last open session of a module done also marks the module done (not for a
+ * deadline: the learner ticks that when it's handed in).
  */
 export function setSessionStatus(
   plan: StudyPlan,
@@ -222,7 +274,7 @@ export function setSessionStatus(
   let finishedModule: number | null = null;
   let modules = plan.modules;
   const module = plan.modules[target.module];
-  if (status === "done" && module && !module.done) {
+  if (status === "done" && module && !module.done && module.due?.kind !== "deadline") {
     const open = sessions.some((s) => s.module === target.module && s.status !== "done" && s.status !== "skipped");
     if (!open) {
       finishedModule = target.module;
@@ -292,18 +344,43 @@ function movable(plan: StudyPlan, from: string): { open: PlanSession[]; rest: Pl
  * Adds days off: sessions that fall in them move to the next free study days,
  * in order, and push later ones along only as far as needed. Sessions the
  * learner moved by hand hold their place unless they're in the days off.
+ * Reviews before an exam move to the last free days before it instead.
  * `daysOff` is the complete list, with `added` in it. Sessions already missed
  * stay missed.
  */
 export function addDaysOff(plan: StudyPlan, daysOff: DaysOff[], added: DaysOff, today = todayISO()): StudyPlan {
+  const counts = new Map<number, number>();
+  const upcoming = (s: PlanSession) => Boolean(plan.modules[s.module]?.due) && isOpen(plan, s) && s.date >= today;
+  const hit = new Set(plan.sessions.filter((s) => upcoming(s) && isDayOff([added], s.date)).map((s) => s.module));
+  const sessions = plan.sessions.filter((s) => {
+    if (!upcoming(s) || !hit.has(s.module)) return true;
+    counts.set(s.module, (counts.get(s.module) ?? 0) + 1);
+    return false;
+  });
+  return makeRoom({ ...plan, sessions }, daysOff, (date) => isDayOff([added], date), counts, today);
+}
+
+/**
+ * Places review sessions (`reviews`: how many for each module), and moves the
+ * course's own sessions off those days and off `blocked` ones: to the next
+ * free study days, in order, pushing later ones along only as far as needed.
+ */
+function makeRoom(plan: StudyPlan, daysOff: DaysOff[], blocked: (date: string) => boolean, reviews: Map<number, number>, today: string): StudyPlan {
   const { open, rest, taken } = movable(plan, today);
-  const fixed = (s: PlanSession) => movedByHand(plan, s) && !isDayOff([added], s.date);
+  const fixed = (s: PlanSession) => Boolean(plan.modules[s.module]?.due) || (movedByHand(plan, s) && !blocked(s.date));
   for (const s of open) if (fixed(s)) taken.add(s.date);
+  const placed = placeReviews(
+    [...reviews].flatMap(([module, count]) => (plan.modules[module]?.due ? [{ module, due: plan.modules[module].due!, count }] : [])),
+    { days: plan.days, daysOff, sessionMinutes: plan.session_minutes },
+    plan.start_date > today ? plan.start_date : today,
+    taken,
+  );
+  const reserved = new Set(placed.map((s) => s.date));
   let pushing = false;
   let previous = "";
   const sessions = open.map((s) => {
     if (fixed(s)) return s;
-    const hit = isDayOff([added], s.date);
+    const hit = blocked(s.date) || reserved.has(s.date);
     if (!hit && (!pushing || s.date > previous)) {
       pushing = false;
       return s;
@@ -314,27 +391,123 @@ export function addDaysOff(plan: StudyPlan, daysOff: DaysOff[], added: DaysOff, 
     const { time: _time, ...moved } = s;
     return { ...moved, date: previous };
   });
-  return withDaysOff(plan, daysOff, [...rest, ...sessions].sort(bySchedule(plan)));
+  return withDaysOff(plan, daysOff, [...rest, ...sessions, ...placed].sort(bySchedule(plan)));
 }
 
 /**
  * Removes days off: later sessions move back up to fill the freed study days,
- * in order. Sessions the learner moved by hand stay put. `daysOff` is the list
- * without `removed`.
+ * in order. Sessions the learner moved by hand, and reviews, stay put.
+ * `daysOff` is the list without `removed`.
  */
 export function removeDaysOff(plan: StudyPlan, daysOff: DaysOff[], removed: DaysOff, today = todayISO()): StudyPlan {
-  const from = [today, removed.start, plan.start_date].sort().at(-1)!;
+  return pullUp(plan, daysOff, [today, removed.start, plan.start_date].sort().at(-1)!);
+}
+
+/** Moves the course's own sessions up into free study days, from a date on. */
+function pullUp(plan: StudyPlan, daysOff: DaysOff[], from: string): StudyPlan {
   const { open, rest, taken } = movable(plan, from);
-  for (const s of open) if (movedByHand(plan, s)) taken.add(s.date);
+  const stays = (s: PlanSession) => Boolean(plan.modules[s.module]?.due) || movedByHand(plan, s);
+  for (const s of open) if (stays(s)) taken.add(s.date);
   let next = from;
   const sessions = open.map((s) => {
-    if (movedByHand(plan, s)) return s;
+    if (stays(s)) return s;
     const date = nextStudyDay(plan, next, daysOff, taken);
     const earlier = date < s.date ? date : s.date;
     next = addDays(earlier, 1);
     return { ...s, date: earlier };
   });
   return withDaysOff(plan, daysOff, [...rest, ...sessions].sort(bySchedule(plan)));
+}
+
+// ------------------------------------------------------- exams and deadlines
+
+/** What the sessions before it are called, in the plan, reminders and calendars. */
+export const reviewTitle = (due: Pick<DueDate, "kind" | "title">) => `${due.kind === "exam" ? "Review for" : "Work on"} ${due.title}`.slice(0, 80);
+
+export interface DueItem {
+  index: number; // into plan.modules
+  module: PlanModule;
+  due: DueDate;
+}
+
+/** A plan's exams and deadlines, soonest first. */
+export function dueItems(plan: Pick<StudyPlan, "modules">): DueItem[] {
+  return plan.modules
+    .flatMap((module, index) => (module.due ? [{ index, module, due: module.due }] : []))
+    .sort((a, b) => a.due.date.localeCompare(b.due.date) || (a.due.time ?? "").localeCompare(b.due.time ?? ""));
+}
+
+/** Still ahead: an exam that hasn't been, or a deadline not ticked off (even if it's late). */
+export const isDueAhead = ({ due, module }: DueItem, today = todayISO()) => (due.kind === "exam" ? due.date >= today : !module.done);
+
+const isReview = (index: number, today: string) => (s: PlanSession) => s.module === index && !s.status && s.date >= today;
+
+/**
+ * Adds an exam or deadline (`index` null) or changes one, with `count`
+ * sessions before it. The course's own sessions on those days move later;
+ * days it no longer needs are filled again.
+ */
+export function setDue(plan: StudyPlan, index: number | null, due: DueDate, count: number, today = todayISO()): StudyPlan {
+  const daysOff = plan.days_off ?? [];
+  const before = index === null ? null : plan.modules[index];
+  const at = index ?? plan.modules.length;
+  const cleared = index === null ? plan : clearReviews(plan, index, today);
+  const alreadyDone = plan.sessions.filter((s) => s.module === at && s.status === "done").length;
+  // A deadline that's handed in stays so, whatever else changes
+  const handedIn = due.kind === "deadline" && before?.done === true;
+  const left = handedIn ? 0 : Math.max(0, count - alreadyDone);
+  const { due: _due, ...rest } = before ?? { summary: "" };
+  const module: PlanModule = { ...rest, title: reviewTitle(due), hours: (count * plan.session_minutes) / 60, done: left === 0 ? (before?.done ?? false) : false, due };
+  const modules = index === null ? [...plan.modules, module] : plan.modules.map((m, i) => (i === index ? module : m));
+  return makeRoom({ ...cleared, modules }, daysOff, () => false, new Map([[at, left]]), today);
+}
+
+/** Takes out the open sessions before an exam, and fills the days they leave. */
+function clearReviews(plan: StudyPlan, index: number, today: string): StudyPlan {
+  const mine = isReview(index, today);
+  const first = plan.sessions.find(mine)?.date;
+  if (!first) return plan;
+  return pullUp({ ...plan, sessions: plan.sessions.filter((s) => !mine(s)) }, plan.days_off ?? [], first);
+}
+
+/** Removes an exam or deadline. When the learner already studied for it, that stays on record as a finished module. */
+export function removeDue(plan: StudyPlan, index: number, today = todayISO()): StudyPlan {
+  if (!plan.modules[index]?.due) return plan;
+  const cleared = clearReviews(plan, index, today);
+  if (cleared.sessions.some((s) => s.module === index && s.status === "done")) {
+    return { ...cleared, modules: cleared.modules.map((m, i) => {
+      if (i !== index) return m;
+      const { due: _due, ...rest } = m;
+      return { ...rest, done: true };
+    }) };
+  }
+  return {
+    ...cleared,
+    modules: cleared.modules.filter((_, i) => i !== index),
+    sessions: cleared.sessions.filter((s) => s.module !== index).map((s) => (s.module > index ? { ...s, module: s.module - 1 } : s)),
+  };
+}
+
+/** What a change does, for the preview: when the reviews are, how many other sessions move, and how many come after the exam. */
+export function dueEffect(before: StudyPlan, after: StudyPlan, index: number, today = todayISO()): { reviews: string[]; moved: number; late: number; newlyLate: number } {
+  const date = after.modules[index].due!.date;
+  const own = (p: StudyPlan) => p.sessions.filter((s) => isOpen(p, s) && s.date >= today && !p.modules[s.module]?.due);
+  const was = own(before);
+  const now = own(after);
+  const late = now.filter((s) => s.date > date).length;
+  return {
+    reviews: after.sessions.filter(isReview(index, today)).map((s) => s.date),
+    moved: now.filter((s, i) => s.date !== was[i]?.date).length,
+    late,
+    newlyLate: Math.max(0, late - was.filter((s) => s.date > date).length),
+  };
+}
+
+/** "Module 2 of 5", or what its exam or deadline is and when. */
+export function moduleLabel(plan: Pick<StudyPlan, "modules">, index: number, formatDay: (iso: string) => string): string {
+  const due = plan.modules[index]?.due;
+  if (due) return `${due.kind === "exam" ? "Exam" : "Due"} ${formatDay(due.date)}`;
+  return `Module ${plan.modules.slice(0, index + 1).filter((m) => !m.due).length} of ${courseModules(plan).length}`;
 }
 
 // ------------------------------------------------------------- rescheduling
@@ -371,7 +544,7 @@ export interface CatchUpOptions {
  * stay on record as skipped. Each unfinished module gets the time it still
  * needs (its hours minus the time already done), in the new session length,
  * on the chosen days, from today on (or from the plan's start, if it hasn't
- * started yet), around any days off.
+ * started yet), around any days off. Reviews go right before their exam.
  */
 export function catchUp(plan: StudyPlan, { today = todayISO(), days = plan.days, sessionMinutes = plan.session_minutes }: CatchUpOptions = {}): StudyPlan {
   const kept: PlanSession[] = [];
@@ -388,7 +561,7 @@ export function catchUp(plan: StudyPlan, { today = todayISO(), days = plan.days,
     return left > 0 ? Math.ceil(left / sessionMinutes) : 0;
   });
   const busy = new Set(kept.filter((s) => s.date >= today).map((s) => s.date));
-  const fresh = layOut(counts, { startDate: plan.start_date > today ? plan.start_date : today, days, sessionMinutes, daysOff: plan.days_off }, Math.max(0, PLAN_LIMITS.sessions - kept.length), busy);
+  const fresh = arrange(plan.modules, counts, { startDate: plan.start_date > today ? plan.start_date : today, days, sessionMinutes, daysOff: plan.days_off }, Math.max(0, PLAN_LIMITS.sessions - kept.length), busy);
   const { day_times: dayTimes, ...rest } = plan;
   const tidy = tidyDayTimes(dayTimes, days, plan.start_time);
   const next: StudyPlan = { ...rest, ...(tidy ? { day_times: tidy } : {}), days: [...days].sort(), session_minutes: sessionMinutes, sessions: [] };
@@ -464,6 +637,13 @@ export function keepMaterials<T extends PlanModule>(modules: T[], before: PlanMo
 export const lostMaterials = (modules: PlanModule[], before: PlanModule[]) =>
   before.filter((b) => hasMaterials(b) && !modules.some((m) => m.links === b.links && m.notes === b.notes));
 
+function sanitizeDue(value: unknown): DueDate | undefined {
+  if (!isObject(value) || (value.kind !== "exam" && value.kind !== "deadline") || !isValidDate(value.date) || typeof value.title !== "string") return undefined;
+  const title = value.title.trim().slice(0, PLAN_LIMITS.dueTitle);
+  if (!title) return undefined;
+  return { kind: value.kind, title, date: value.date as string, ...(typeof value.time === "string" && TIME.test(value.time) ? { time: value.time } : {}) };
+}
+
 function sanitizeLinks(value: unknown): ModuleLink[] {
   if (!Array.isArray(value)) return [];
   return value
@@ -494,17 +674,21 @@ export function sanitizePlan(value: unknown): StudyPlan | null {
 
   const modules: PlanModule[] = value.modules
     .filter(isObject)
-    .slice(0, PLAN_LIMITS.modules)
+    .slice(0, PLAN_LIMITS.modules + PLAN_LIMITS.due)
     .map((m) => {
+      const due = sanitizeDue(m.due);
       const links = sanitizeLinks(m.links);
       const notes = typeof m.notes === "string" ? m.notes.trim().slice(0, PLAN_LIMITS.notes) : "";
       return {
         title: String(m.title ?? "").slice(0, 80),
         summary: String(m.summary ?? "").slice(0, 200),
-        hours: Math.min(PLAN_LIMITS.hours, Math.max(0.25, Number(m.hours) || 1)),
-        done: m.done === true,
+        // An exam can have no review sessions
+        hours: due ? Math.min(PLAN_LIMITS.hours, Math.max(0, Number(m.hours) || 0)) : Math.min(PLAN_LIMITS.hours, Math.max(0.25, Number(m.hours) || 1)),
+        // Once an exam has been, there's nothing left to review for it
+        done: m.done === true || (due?.kind === "exam" && due.date < todayISO()),
         ...(links.length ? { links } : {}),
         ...(notes ? { notes } : {}),
+        ...(due ? { due } : {}),
       };
     })
     .filter((m) => m.title.trim());

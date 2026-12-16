@@ -1,15 +1,16 @@
 import { accountsEnabled } from "../account";
 import { errorMessage } from "../app";
 import { COACH_URL } from "../coach/session";
-import { addDays, formatDate, formatTime, todayISO, toISODate } from "../dates";
+import { addDays, formatDate, formatDay, formatTime, todayISO, toISODate } from "../dates";
 import { downloadAllIcs } from "../ics";
-import { isDayOff, sessionTime, type DaysOff, type PlanModule, type PlanSession } from "../plan";
+import { dueItems, isDayOff, moduleLabel, sessionTime, type DueItem, type DaysOff, type PlanModule, type PlanSession } from "../plan";
 import type { Course } from "../types";
 import { button, emptyState, pageHeader, type Ctx, type View } from "../ui/components";
 import { cx, h, setChildren } from "../ui/dom";
 import { icon } from "../ui/icons";
 import { createReminderSettings } from "../ui/reminderSettings";
 import { checkInControls } from "../ui/checkIn";
+import { dueAhead, dueRow, openDue } from "../ui/dueDialog";
 import { materialChips } from "../ui/materials";
 import { canTakeTimeOff } from "../ui/timeOffDialog";
 import { toast } from "../ui/toast";
@@ -32,12 +33,19 @@ export function focusCalendarOn(date: string): void {
 }
 const WEEK_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-/** All study sessions across planned courses, by date. */
-function collect(courses: Course[]): { byDate: Map<string, Entry[]>; legend: { course: Course; color: number }[] } {
-  const planned = courses.filter((c) => c.plan && c.plan.sessions.length).sort((a, b) => a.id - b.id);
+interface DueEntry extends DueItem {
+  course: Course;
+  color: number;
+}
+
+/** All study sessions, exams and deadlines across planned courses, by date. */
+function collect(courses: Course[]): { byDate: Map<string, Entry[]>; dues: Map<string, DueEntry[]>; legend: { course: Course; color: number }[] } {
+  const planned = courses.filter((c) => c.plan && (c.plan.sessions.length || dueItems(c.plan).length)).sort((a, b) => a.id - b.id);
   const byDate = new Map<string, Entry[]>();
+  const dues = new Map<string, DueEntry[]>();
   planned.forEach((course, i) => {
     const plan = course.plan!;
+    for (const item of dueItems(plan)) dues.set(item.due.date, [...(dues.get(item.due.date) ?? []), { ...item, course, color: i % COLORS }]);
     for (const session of plan.sessions) {
       const module = plan.modules[session.module];
       if (!module) continue;
@@ -47,7 +55,7 @@ function collect(courses: Course[]): { byDate: Map<string, Entry[]>; legend: { c
     }
   });
   for (const list of byDate.values()) list.sort((a, b) => entryTime(a).localeCompare(entryTime(b)));
-  return { byDate, legend: planned.map((course, i) => ({ course, color: i % COLORS })) };
+  return { byDate, dues, legend: planned.map((course, i) => ({ course, color: i % COLORS })) };
 }
 
 const monthLabel = (first: string) => {
@@ -82,6 +90,7 @@ export function createCalendar(ctx: Ctx): View {
   const grid = h("div", { class: "cal-grid", attrs: { role: "grid", "aria-label": "Study sessions by day" } });
   const dayPanel = h("section", { class: "card cal-day", attrs: { "aria-live": "polite" } });
   const upcoming = h("section", { class: "card cal-upcoming" });
+  const dueCard = h("section", { class: "card cal-dues" });
   const sync = h("section", { class: "card cal-sync" });
   const reminderSettings = ctx.reminders && createReminderSettings(ctx.reminders, "calendar-reminders");
   const legend = h("div", { class: "cal-legend" });
@@ -121,6 +130,7 @@ export function createCalendar(ctx: Ctx): View {
   );
 
   let daysOff: DaysOff[] = [];
+  let dues = new Map<string, DueEntry[]>();
 
   function update() {
     timeOffBtn.hidden = !ctx.openTimeOff || app.loadState !== "ready" || !app.store.supportsPlans || !canTakeTimeOff(app);
@@ -133,7 +143,9 @@ export function createCalendar(ctx: Ctx): View {
       setChildren(body, emptyState("calendar", "Study plans need demo data or an account", "The local API stores courses only. Switch the data source to plan your study sessions."));
       return;
     }
-    const { byDate, legend: legendItems } = collect(app.courses);
+    const collected = collect(app.courses);
+    const { byDate, legend: legendItems } = collected;
+    dues = collected.dues;
     if (legendItems.length === 0) {
       setChildren(
         body,
@@ -156,10 +168,11 @@ export function createCalendar(ctx: Ctx): View {
     );
     renderDay(byDate);
     renderUpcoming(byDate);
+    renderDues();
     renderSync();
     reminderSettings?.show();
     if (!body.contains(calendarCard)) {
-      setChildren(body, h("div", { class: "cal-main" }, calendarCard, dayPanel), h("aside", { class: "cal-side" }, reminderSettings?.el, sync, upcoming));
+      setChildren(body, h("div", { class: "cal-main" }, calendarCard, dayPanel), h("aside", { class: "cal-side" }, reminderSettings?.el, dueCard, sync, upcoming));
     }
   }
 
@@ -171,9 +184,10 @@ export function createCalendar(ctx: Ctx): View {
     for (let i = 0; i < 42; i++) {
       const date = addDays(start, i);
       const entries = byDate.get(date) ?? [];
+      const due = dues.get(date) ?? [];
       const inMonth = date.slice(0, 7) === month.slice(0, 7);
       const off = isDayOff(daysOff, date);
-      const label = `${formatDate(date)}: ${entries.length ? `${entries.length} session${entries.length === 1 ? "" : "s"}` : "no sessions"}${off ? ", time off" : ""}`;
+      const label = `${formatDate(date)}: ${entries.length ? `${entries.length} session${entries.length === 1 ? "" : "s"}` : "no sessions"}${off ? ", time off" : ""}${due.map((d) => `, ${d.due.kind}: ${d.due.title}`).join("")}`;
       cells.push(
         h(
           "button",
@@ -193,7 +207,8 @@ export function createCalendar(ctx: Ctx): View {
           h(
             "span",
             { class: "cal-chips" },
-            entries.slice(0, 2).map((e) =>
+            due.slice(0, 2).map((d) => h("span", { class: cx("cal-chip", "cal-due", `c${d.color}`), attrs: { title: `${d.course.name}: ${d.due.title}` } }, icon("flag", 10), h("span", {}, d.due.title))),
+            entries.slice(0, Math.max(0, 2 - due.length)).map((e) =>
               h(
                 "span",
                 {
@@ -203,8 +218,9 @@ export function createCalendar(ctx: Ctx): View {
                 e.course.name,
               ),
             ),
-            entries.length > 2 && h("span", { class: "cal-more" }, `+${entries.length - 2} more`),
+            entries.length + due.length > 2 && h("span", { class: "cal-more" }, `+${entries.length + due.length - 2} more`),
           ),
+          due.length > 0 && h("span", { class: "cal-flag", attrs: { "aria-hidden": "true" } }, icon("flag", 11)),
           entries.length > 0 && h("span", { class: "cal-dots", attrs: { "aria-hidden": "true" } }, entries.slice(0, 3).map((e) => h("span", { class: `cal-dot c${e.color}` }))),
         ),
       );
@@ -226,7 +242,7 @@ export function createCalendar(ctx: Ctx): View {
           "span",
           { class: "cal-entry-main" },
           h("strong", {}, e.module.title),
-          h("span", { class: "muted" }, `${e.course.name} · Module ${e.session.module + 1} of ${plan.modules.length}`),
+          h("span", { class: "muted" }, `${e.course.name} · ${moduleLabel(plan, e.session.module, formatDay)}`),
         ),
         h(
           "span",
@@ -243,12 +259,14 @@ export function createCalendar(ctx: Ctx): View {
 
   function renderDay(byDate: Map<string, Entry[]>) {
     const entries = byDate.get(selected) ?? [];
+    const due = dues.get(selected) ?? [];
     setChildren(
       dayPanel,
       h("h2", {}, selected === todayISO() ? `Today · ${formatDate(selected)}` : formatDate(selected)),
+      due.length > 0 && h("ul", { class: "due-list" }, due.map((d) => dueRow(app, d.course, d, { showCourse: true, extra: materialChips(d.course, d.index) }))),
       entries.length
         ? h("ul", { class: "cal-list" }, entries.map((e) => entryRow(e, false)))
-        : h("p", { class: "muted" }, isDayOff(daysOff, selected) ? "Time off. No study sessions this day." : "No study sessions this day."),
+        : due.length === 0 && h("p", { class: "muted" }, isDayOff(daysOff, selected) ? "Time off. No study sessions this day." : "No study sessions this day."),
     );
   }
 
@@ -263,6 +281,24 @@ export function createCalendar(ctx: Ctx): View {
       upcoming,
       h("h2", {}, "Upcoming"),
       next.length ? h("ul", { class: "cal-list" }, next.map((e) => entryRow(e, true))) : h("p", { class: "muted" }, "Nothing scheduled ahead. Nice work!"),
+    );
+  }
+
+  function renderDues() {
+    const ahead = dueAhead(app.courses);
+    const canAdd = app.courses.some((c) => c.plan && c.status !== "Completed");
+    dueCard.hidden = !canAdd;
+    setChildren(
+      dueCard,
+      h(
+        "div",
+        { class: "cal-dues-head" },
+        h("h2", {}, "Exams and deadlines"),
+        h("button", { class: "btn btn-ghost btn-sm", attrs: { type: "button", "aria-label": "Add an exam or deadline" }, on: { click: () => openDue() } }, icon("plus", 15), h("span", {}, "Add")),
+      ),
+      ahead.length
+        ? h("ul", { class: "due-list" }, ahead.slice(0, 6).map((d) => dueRow(app, d.course, d, { showCourse: true })))
+        : h("p", { class: "muted" }, "Add an exam and your plan makes room for review sessions right before it."),
     );
   }
 

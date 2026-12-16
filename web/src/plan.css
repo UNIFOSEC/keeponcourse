@@ -1270,3 +1270,132 @@ button.study-main:hover strong {
     grid-row: 2;
   }
 }
+
+/* --------------------------------------------------- exams and deadlines */
+
+.due-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.due-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+}
+.due-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.due-main {
+  display: grid;
+  gap: 1px;
+  flex: 1 1 84px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.due-main:hover strong {
+  text-decoration: underline;
+}
+.due-main .muted {
+  font-size: 12.5px;
+}
+.due-when {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.due-row.is-soon .due-when {
+  color: var(--ip);
+}
+.due-row.is-over .due-main strong {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+.due-warn .icon {
+  color: var(--danger);
+}
+.catchup-summary p:has(> .icon) {
+  display: flex;
+  gap: 8px;
+}
+.catchup-summary p > .icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.plan-dues-heading {
+  margin: 0;
+  font-size: 14px;
+}
+.plan-dues-empty {
+  margin: 0;
+  font-size: 13.5px;
+}
+.study-dues {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.study-dues h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.cal-dues-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.cal-dues-head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.cal-day .due-list {
+  margin-bottom: 10px;
+}
+.cal-chip.cal-due {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.cal-chip.cal-due > .icon {
+  flex: none;
+}
+.cal-chip.cal-due > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cal-flag {
+  display: none;
+  color: var(--accent-text);
+}
+@media (max-width: 860px) {
+  .cal-flag {
+    display: inline-flex;
+  }
+}

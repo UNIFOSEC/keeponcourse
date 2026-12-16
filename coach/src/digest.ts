@@ -89,28 +89,47 @@ interface Session {
 interface CourseWeek {
   name: string;
   week: { date: string; time: string; title: string; minutes: number }[];
+  /** Exams and deadlines in the next two weeks, and deadlines that are late */
+  due: { date: string; label: string }[];
   missed: number;
   finish: string | null;
   target: string;
 }
 
+function readDue(value: unknown): { kind: "exam" | "deadline"; title: string; date: string; time?: string } | null {
+  const d = value as { kind?: unknown; title?: unknown; date?: unknown; time?: unknown } | null | undefined;
+  if (!d || typeof d !== "object" || (d.kind !== "exam" && d.kind !== "deadline") || typeof d.date !== "string" || !DATE.test(d.date)) return null;
+  const time = typeof d.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(d.time) ? d.time : undefined;
+  return { kind: d.kind, title: String(d.title ?? "").slice(0, 60), date: d.date, ...(time ? { time } : {}) };
+}
+
 /** This week's view of one course's plan. The plan is user data, so it's read defensively. */
 function courseWeek(course: DigestCourse, today: string, monday: string, sunday: string): CourseWeek | null {
   const plan = (course.plan ?? {}) as { modules?: unknown; sessions?: unknown; start_time?: unknown; day_times?: unknown };
-  const modules = Array.isArray(plan.modules) ? (plan.modules as { title?: unknown; done?: unknown }[]) : [];
+  const modules = Array.isArray(plan.modules) ? (plan.modules as { title?: unknown; done?: unknown; due?: unknown }[]) : [];
   const sessions = (Array.isArray(plan.sessions) ? (plan.sessions as Session[]) : []).filter(
     (s) => s && typeof s.date === "string" && DATE.test(s.date) && Number.isInteger(s.module) && modules[s.module],
   );
-  const open = (s: Session) => !s.status && modules[s.module]?.done !== true;
+  // Reviews that were missed before an exam that's over can't be caught up on
+  const over = (m: { due?: unknown } | undefined) => readDue(m?.due)?.kind === "exam" && readDue(m?.due)!.date < today;
+  const open = (s: Session) => !s.status && modules[s.module]?.done !== true && !over(modules[s.module]);
+  const due = modules
+    .flatMap((m) => {
+      const d = readDue(m?.due);
+      if (!d || d.date > addDays(today, 14) || (d.kind === "exam" ? d.date < today : m.done === true)) return [];
+      return [{ date: d.date, label: `${d.kind === "exam" ? "Exam" : "Due"}: ${d.title}, ${dayLabel(d.date)}${d.time ? ` at ${timeLabel(d.time)}` : ""}${d.date < today ? " (late)" : ""}` }];
+    })
+    .sort((a, b) => a.date.localeCompare(b.date));
   const week = sessions
     .filter((s) => open(s) && s.date >= today && s.date >= monday && s.date <= sunday)
     .map((s) => ({ date: s.date, time: sessionTime(plan, s), title: String(modules[s.module].title ?? "Study session").slice(0, 80), minutes: Math.min(240, Math.max(15, Number(s.minutes) || 60)) }));
   const missed = sessions.filter((s) => open(s) && s.date < today).length;
-  if (!week.length && !missed) return null;
+  if (!week.length && !missed && !due.length) return null;
   const remaining = sessions.filter((s) => s.status !== "skipped").map((s) => s.date);
   return {
     name: String(course.name ?? "Course").slice(0, 100),
     week: week.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time)),
+    due,
     missed,
     finish: remaining.length ? remaining.sort().at(-1)! : null,
     target: typeof course.target_date === "string" && DATE.test(course.target_date) ? course.target_date : "",
@@ -157,7 +176,7 @@ export function lastWeekLine(courses: DigestCourse[], today: string, monday: str
 
 /**
  * The email for one user, or null when there's nothing to say (no sessions
- * this week and nothing missed). `sample` always returns an email.
+ * this week, nothing missed, and no exam or deadline coming up). `sample` always returns an email.
  */
 export function buildDigest(user: DigestUser, { now = new Date(), appUrl = "https://keeponcourse.com", unsubscribeUrl = null as string | null, sample = false } = {}): DigestEmail | null {
   const timeZone = safeTimeZone(user.timezone || "UTC");
@@ -172,7 +191,9 @@ export function buildDigest(user: DigestUser, { now = new Date(), appUrl = "http
   const recap = lastWeekLine(Array.isArray(user.courses) ? user.courses : [], today, monday);
   const sessions = courses.reduce((n, c) => n + c.week.length, 0);
   const missed = courses.reduce((n, c) => n + c.missed, 0);
-  const subject = `${sample ? "[Sample] " : ""}Your study week: ${sessions} session${sessions === 1 ? "" : "s"}${missed ? ` · ${missed} to catch up` : ""}`;
+  const firstDue = courses.flatMap((c) => c.due).sort((a, b) => a.date.localeCompare(b.date))[0];
+  const what = !sessions && !missed && firstDue ? firstDue.label : `${sessions} session${sessions === 1 ? "" : "s"}${missed ? ` · ${missed} to catch up` : ""}`;
+  const subject = `${sample ? "[Sample] " : ""}Your study week: ${what}`;
   const home = `${appUrl.replace(/\/+$/, "")}/#/`;
 
   // ------------------------------------------------------------------ text
@@ -181,6 +202,7 @@ export function buildDigest(user: DigestUser, { now = new Date(), appUrl = "http
   for (const c of courses) {
     lines.push(c.name);
     if (c.missed) lines.push(`  ${c.missed} missed session${c.missed === 1 ? "" : "s"}: catch up in one click at ${home}`);
+    for (const d of c.due) lines.push(`  ${d.label}`);
     for (const s of c.week) lines.push(`  ${dayLabel(s.date)}, ${timeLabel(s.time)}: ${s.title} (${s.minutes} min)`);
     if (c.finish && c.target) lines.push(`  ${finishLine(c.finish, c.target)}`);
     lines.push("");
@@ -203,6 +225,7 @@ export function buildDigest(user: DigestUser, { now = new Date(), appUrl = "http
       return `<tr><td style="padding:20px 32px 0;">
   <p style="margin:0 0 6px;font-size:16px;font-weight:800;color:#0f1a2e;">${escapeHtml(c.name)}</p>
   ${c.missed ? `<p style="margin:0 0 8px;padding:8px 12px;border-radius:8px;background:#fef3c7;color:#a14b08;font-size:13.5px;font-weight:600;">${c.missed} missed session${c.missed === 1 ? "" : "s"}. <a href="${escapeHtml(home)}" style="color:#a14b08;">Catch up in one click</a></p>` : ""}
+  ${c.due.map((d) => `<p style="margin:0 0 8px;padding:8px 12px;border-radius:8px;background:#ede9fe;color:#5b21b6;font-size:13.5px;font-weight:600;">${escapeHtml(d.label)}</p>`).join("")}
   ${rows ? `<table role="presentation" cellpadding="0" cellspacing="0">${rows}</table>` : `<p style="margin:0;font-size:14px;${muted}">No sessions left this week.</p>`}
   ${c.finish && c.target ? `<p style="margin:8px 0 0;font-size:13px;${muted}">${escapeHtml(finishLine(c.finish, c.target))}</p>` : ""}
 </td></tr>`;

@@ -1,6 +1,6 @@
 import type { App } from "./app";
 import { addDays, daysUntil, todayISO } from "./dates";
-import { finishDate, missedSessions, sessionProgress, studyStreak, weekProgress, weekStart, type PlanSession } from "./plan";
+import { finishDate, missedSessions, sessionProgress, studyStreak, weekProgress, weekStart, type PlanSession, PLAN_LIMITS } from "./plan";
 import { isValidDate } from "./validation";
 
 /**
@@ -81,7 +81,7 @@ export function sanitizeShared(value: unknown): SharedProgress | null {
   if (!isObject(value)) return null;
   const courses = (Array.isArray(value.courses) ? value.courses : []).filter(isObject).slice(0, 100).flatMap((c): SharedCourse[] => {
     if (!isValidDate(c.target_date)) return [];
-    const modules = (Array.isArray(c.modules) ? c.modules : []).filter(isObject).slice(0, 25).map((m) => ({ title: text(m.title, 80), done: m.done === true }));
+    const modules = (Array.isArray(c.modules) ? c.modules : []).filter(isObject).slice(0, PLAN_LIMITS.modules + PLAN_LIMITS.due).map((m) => ({ title: text(m.title, 80), done: m.done === true }));
     const sessions = (Array.isArray(c.sessions) ? c.sessions : [])
       .filter(isObject)
       .slice(0, 400)

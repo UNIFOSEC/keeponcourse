@@ -185,6 +185,7 @@ export function createMoveDialog(app: App) {
       setChildren(notes, h("p", { class: "field-error", attrs: { role: "alert" } }, issue));
       return;
     }
+    const due = plan.modules[session.module]?.due;
     const moved: PlanSession = { date: dateInput.value, minutes: session.minutes, module: session.module };
     const others = otherSessions(app, now.course.id, plan, index);
     const clash = countConflicts([moved], timeInput.value, others);
@@ -213,6 +214,7 @@ export function createMoveDialog(app: App) {
               `Use ${formatTime(free)}`,
             ),
         ),
+      due && moved.date > due.date && h("p", { class: "move-note is-warn" }, `That's after ${due.title} (${formatDay(due.date)}).`),
       isDayOff(plan.days_off, moved.date) && h("p", { class: "move-note is-warn" }, "That day is in your time off. You can still study then."),
       moved.date > now.course.target_date && session.date <= now.course.target_date && h("p", { class: "move-note is-warn" }, `That's after your target date (${formatDate(now.course.target_date)}).`),
     );

@@ -1,5 +1,5 @@
-import { todayISO } from "./dates";
-import { sessionTime, type StudyPlan } from "./plan";
+import { addDays, formatDay, todayISO } from "./dates";
+import { dueItems, isDueAhead, moduleLabel, sessionTime, type StudyPlan } from "./plan";
 import type { Course } from "./types";
 
 /**
@@ -59,6 +59,19 @@ export function buildIcs(items: { course: Course; plan: StudyPlan }[], today = t
   let count = 0;
 
   for (const { course, plan } of items) {
+    for (const item of dueItems(plan)) {
+      if (!isDueAhead(item, today) || item.due.date < today) continue;
+      const { kind, title, date, time } = item.due;
+      const day = (iso: string) => iso.replace(/-/g, "");
+      lines.push(
+        "BEGIN:VEVENT",
+        `UID:koc-${course.id}-due-${item.index}-${day(date)}@keeponcourse`,
+        `DTSTAMP:${stamp}`,
+        ...(time ? [`DTSTART:${icsStamp(localToUtc(date, time))}`, "DURATION:PT1H"] : [`DTSTART;VALUE=DATE:${day(date)}`, `DTEND;VALUE=DATE:${day(addDays(date, 1))}`]),
+        `SUMMARY:${escapeText(`${kind === "exam" ? "Exam" : "Due"}: ${course.name} · ${title}`)}`,
+        "END:VEVENT",
+      );
+    }
     plan.sessions.forEach((session, index) => {
       const module = plan.modules[session.module];
       if (!module || module.done || session.status || session.date < today) return;
@@ -70,7 +83,7 @@ export function buildIcs(items: { course: Course; plan: StudyPlan }[], today = t
         `DTSTART:${icsStamp(localToUtc(session.date, sessionTime(plan, session)))}`,
         `DURATION:PT${session.minutes}M`,
         `SUMMARY:${escapeText(`Study: ${course.name} · ${module.title}`)}`,
-        `DESCRIPTION:${escapeText(`Module ${session.module + 1} of ${plan.modules.length}: ${module.title}\n${module.summary}\n\nFrom your KeepOnCourse study plan.`)}`,
+        `DESCRIPTION:${escapeText(`${moduleLabel(plan, session.module, formatDay)}: ${module.title}\n${module.summary}\n\nFrom your KeepOnCourse study plan.`)}`,
         "BEGIN:VALARM",
         "TRIGGER:-PT10M",
         "ACTION:DISPLAY",

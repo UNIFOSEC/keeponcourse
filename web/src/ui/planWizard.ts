@@ -4,6 +4,7 @@ import { addDays, formatDate, formatTime, todayISO } from "../dates";
 import { downloadIcs } from "../ics";
 import {
   countConflicts,
+  courseModules,
   defaultStartDate,
   suggestTimes,
   finishDate,
@@ -185,7 +186,7 @@ export function createPlanWizard(app: App, coach: CoachSession) {
           on: {
             click: () => {
               // Rebuilding starts from the modules it has, so progress, links and notes stay
-              modules = course?.plan?.modules.map((m) => ({ ...m })) ?? [{ title: "", summary: "", hours: 2, done: false }];
+              modules = (course?.plan && courseModules(course.plan).map((m) => ({ ...m }))) ?? [{ title: "", summary: "", hours: 2, done: false }];
               useOutline(null, nameHint.value.trim());
             },
           },
@@ -253,7 +254,7 @@ export function createPlanWizard(app: App, coach: CoachSession) {
       opts.dayTimes = course.plan.day_times;
       // ...and progress, links and notes, for modules with the same title
       const done = new Set(course.plan.modules.filter((m) => m.done).map((m) => m.title.toLowerCase()));
-      modules = keepMaterials(modules.map((m) => ({ ...m, done: done.has(m.title.toLowerCase()) })), course.plan.modules);
+      modules = keepMaterials(modules.map((m) => ({ ...m, done: done.has(m.title.toLowerCase()) })), courseModules(course.plan));
     }
     if (!course) {
       // New course: default to a target the default schedule actually meets
@@ -280,6 +281,9 @@ export function createPlanWizard(app: App, coach: CoachSession) {
       on: { input: () => (draftDescription = descInput.value) },
     });
     descInput.value = draftDescription;
+
+    // Rebuilding keeps the exams and deadlines; reviews are placed again around the new schedule
+    const dues = course?.plan?.modules.filter((m) => m.due) ?? [];
 
     // Modules
     const lost = h("p", { class: "plan-lost", attrs: { role: "status" } });
@@ -396,10 +400,10 @@ export function createPlanWizard(app: App, coach: CoachSession) {
 
     function update() {
       const usable = modules.filter((m) => m.title.trim());
-      const dropped = lostMaterials(usable, course?.plan?.modules ?? []).map((m) => `“${m.title}”`);
+      const dropped = lostMaterials(usable, course?.plan ? courseModules(course.plan) : []).map((m) => `“${m.title}”`);
       lost.hidden = dropped.length === 0;
       setChildren(lost, icon("alert", 16), h("span", {}, `Saving removes your links and notes for ${dropped.join(", ")}, because ${dropped.length === 1 ? "that module isn't" : "those modules aren't"} in this plan.`));
-      const sessions = schedule(usable, { startDate: opts.startDate, days: opts.days, sessionMinutes: opts.sessionMinutes, daysOff: opts.daysOff });
+      const sessions = schedule([...usable, ...dues], { startDate: opts.startDate, days: opts.days, sessionMinutes: opts.sessionMinutes, daysOff: opts.daysOff });
       const end = finishDate({ sessions });
       if (!usable.length || !opts.days.length || !end) {
         summary.className = "plan-summary";
@@ -430,6 +434,7 @@ export function createPlanWizard(app: App, coach: CoachSession) {
                 : `${slack} day${slack === 1 ? "" : "s"} before your target date.`
               : `${-slack} day${slack === -1 ? "" : "s"} after your target date. Add a study day, use longer sessions, or move the target.`,
           ),
+          dues.length > 0 && h("span", {}, `Keeps your exams and deadlines: ${dues.map((m) => m.due!.title).join(", ")}.`),
           skipped.length > 0 && h("span", {}, `Skips your time off: ${skipped.map(describeDaysOff).join(", ")}.`),
         ),
         slack < 0 &&
@@ -516,6 +521,7 @@ export function createPlanWizard(app: App, coach: CoachSession) {
       if (!opts.days.length) return renderReview("Pick at least one study day.");
 
       const planModules: PlanModule[] = usable.map(({ title, summary, hours, done, links, notes }) => ({ title, summary, hours, done, ...(links ? { links } : {}), ...(notes ? { notes } : {}) }));
+      planModules.push(...dues);
       const plan: StudyPlan = {
         version: 1,
         days: opts.days,

@@ -44,6 +44,21 @@ describe("buildFeed", () => {
     expect(starts(ics)).toEqual(["20261026T230000Z", "20261103T000000Z"]);
   });
 
+  it("has an event for each exam and deadline, and labels reviews with their own title", () => {
+    const base = row();
+    const plan = {
+      ...base.plan,
+      modules: [...base.plan.modules, { title: "Review for Midterm", done: false, due: { kind: "exam", title: "Midterm", date: "2026-11-30" } }, { title: "Work on Essay", done: false, due: { kind: "deadline", title: "Essay", date: "2026-11-02", time: "17:00" } }, { title: "x", due: { date: "nope" } }],
+      sessions: [{ date: "2026-10-28", module: 2, minutes: 60 }, { date: "2026-10-30", module: 1, minutes: 60 }, { date: "2026-10-26", module: 0, minutes: 60 }],
+    };
+    const ics = buildFeed([row({ plan })], NOW).replace(/\r\n /g, "");
+    expect(ics).toContain("DTSTART;VALUE=DATE:20261130\r\nDTEND;VALUE=DATE:20261201\r\nSUMMARY:Exam: Spanish\\, A2 · Midterm");
+    expect(ics).toContain("DTSTART:20261102T220000Z\r\nDURATION:PT1H\r\nSUMMARY:Due: Spanish\\, A2 · Essay");
+    expect(ics).toContain("DESCRIPTION:Review for Midterm\\n");
+    expect(ics).toContain("DESCRIPTION:Module 1 of 2: Past tense");
+    expect(events(ics)).toBe(4);
+  });
+
   it("uses a moved session's own time, and weekday times", () => {
     const plan = { ...row().plan, day_times: { "1": "07:30", "2": "99:99" }, sessions: [{ date: "2026-10-26", module: 0 }, { date: "2026-10-27", module: 0 }, { date: "2026-11-02", module: 0, time: "12:00" }] };
     expect(starts(buildFeed([row({ plan })], NOW))).toEqual(["20261026T113000Z", "20261027T230000Z", "20261102T170000Z"]);

@@ -23,7 +23,8 @@ export async function checkIn(app: App, course: Course, index: number, status: S
     await app.update(course.id, { plan });
     if (finishedModule !== null) {
       const allDone = plan.modules.every((m) => m.done);
-      toast((allDone ? `Every module of "${course.name}" is done!` : `Module done: ${plan.modules[finishedModule].title}.`) + studied, { tone: "success", action: undo });
+      const exam = plan.modules[finishedModule].due;
+      toast((exam ? `All your review for ${exam.title} is done. Good luck!` : allDone ? `Every module of "${course.name}" is done!` : `Module done: ${plan.modules[finishedModule].title}.`) + studied, { tone: "success", action: undo });
     } else if (status === "done") {
       toast(`Session done. Nice work!${studied}`, { tone: "success", action: undo });
     } else if (status === "skipped") {
